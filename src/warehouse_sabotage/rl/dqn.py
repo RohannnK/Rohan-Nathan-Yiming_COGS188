@@ -103,7 +103,8 @@ def linear_eps(step: int, start: float, end: float, decay_steps: int) -> float:
 
 def make_fleet_env(cfg: dict, learner: str = "external") -> FleetEnv:
     return FleetEnv(cfg["layout"], cfg.get("env", {}), cfg.get("planner", {}), cfg.get("kind", "honest"),
-                    cfg.get("saboteur", {}), cfg["dqn"].get("pickup_bonus", 1.0), learner)
+                    cfg.get("saboteur", {}), cfg["dqn"].get("pickup_bonus", 1.0), learner,
+                    cfg.get("oracle", True), cfg.get("monitor"))
 
 
 def run_episode(env: FleetEnv, seed: int, policy) -> dict:
