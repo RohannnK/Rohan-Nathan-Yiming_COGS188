@@ -1,0 +1,23 @@
+# Week 9: learning-rate x epsilon grid for SARSA and Q-learning on the Week 8 single-aisle gridworld (rl/gridworld.py).
+# Same MDP and seeds as configs/week8_tabular.yaml, so the alpha 0.1 / constant 0.1 / gamma 0.99 cell reproduces Week 8.
+name: week9_tabular
+grid:
+  step_reward: -1.0
+  collision_reward: -20.0
+  max_steps: 200
+bump_probs: [0.0, 0.01]
+gammas: [0.99]                  # the gamma sweep was Week 8; it did not change the routes
+alphas: [0.02, 0.05, 0.1, 0.3, 0.5]
+episodes: 1000
+schedules:
+  constant_0.05: {kind: constant, eps: 0.05}
+  constant_0.1: {kind: constant, eps: 0.1}
+  constant_0.2: {kind: constant, eps: 0.2}
+  linear: {kind: linear, start: 1.0, end: 0.01, frac: 0.8}
+  exponential: {kind: exponential, start: 1.0, end: 0.01, frac: 0.8}
+track_route: true               # record the episode at which each agent's greedy route settles
+seeds: [8000, 8001, 8002, 8003, 8004, 8005, 8006, 8007, 8008, 8009]
+smoke:
+  seeds: 2
+  episodes: 50
+figures: alpha_grid            # scripts/run_tabular.py draws docs/media/week9_tabular_*.png

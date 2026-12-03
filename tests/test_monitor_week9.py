@@ -84,3 +84,28 @@ def test_delivering_gate():
     assert list(m.score(w.sort_values("robot_id"))) == [0.0, 0.9, 0.9]
     del m.gate  # a model pickled before Week 9 has no gate attribute and must score as before
     assert (m.score(w) == 0.9).all()
+
+
+def test_layout_transfer_matches_the_standard_fit_and_pools_by_seed(frames):
+    from warehouse_sabotage.monitor.generalisation import layout_transfer
+    a = frames[20].assign(layout="a")
+    b = frames[20].assign(layout="b", run_name=frames[20]["run_name"] + "_b")
+    table, models = layout_transfer({"a": a, "b": b}, {"a": ("a",), "pooled": ("a", "b")}, gate=False)
+    assert len(table) == 4 and set(table["test_layout"]) == {"a", "b"}
+    # source a on layout a is exactly the Version 2 fit-select-report of evaluate()
+    ref = evaluate(*splits(a, 0))
+    row = table[(table["source"] == "a") & (table["test_layout"] == "a")].iloc[0]
+    assert (row["tau"], row["persist"]) == (ref["tau"], ref["persist"])
+    assert row["detection_rate"] == ref["test_detection_rate"]
+    assert models["pooled"][0].gate is False and set(models) == {"a", "pooled"}
+
+
+def test_load_windows_rebuilds_a_stale_cache(tmp_path):
+    from warehouse_sabotage.eval.logging import write_episode
+    from warehouse_sabotage.monitor.dataset import load_windows
+    eps = synthetic_runs(n_seeds=2, steps=60, seed=0)
+    for (run, seed), ep in eps.groupby(["run_name", "episode_seed"]):
+        write_episode(ep, tmp_path, f"p__{run}", seed)
+    fresh = load_windows(tmp_path, "p")
+    fresh.drop(columns="delivering").to_parquet(tmp_path / "windows" / "p_w20_s10.parquet")  # cache from older code
+    assert list(load_windows(tmp_path, "p").columns) == list(fresh.columns)

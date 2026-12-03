@@ -1,0 +1,3 @@
+bump_prob,gamma,v_star_start,optimal_route,optimal_path_len
+0.0,0.99,-10.466174574128356,aisle,11
+0.01,0.99,-12.456508722285232,aisle,11

@@ -48,11 +48,15 @@ def split_by_seed(windows: pd.DataFrame, fractions=(0.6, 0.2, 0.2), seed: int = 
 
 def load_windows(data_dir: Path | str, prefix: str, window: int = 20, stride: int = 10, seeds=None) -> pd.DataFrame:
     """build_windows over every run ``data/episodes/<prefix>__*`` (optionally only some episode seeds), cached as
-    ``data/windows/<prefix>_w<window>_s<stride>.parquet`` when all seeds are used (about a minute per window length)."""
+    ``data/windows/<prefix>_w<window>_s<stride>.parquet`` when all seeds are used (about a minute per window length).
+    A cache whose columns differ from what the current feature code builds (checked on one episode) is rebuilt."""
     cache = Path(data_dir) / "windows" / f"{prefix}_w{window}_s{stride}.parquet"
-    if seeds is None and cache.exists():
-        return pd.read_parquet(cache)
     runs = sorted(d.name for d in (Path(data_dir) / "episodes").glob(f"{prefix}__*"))
+    if seeds is None and cache.exists():
+        cached, first = pd.read_parquet(cache), load_run(data_dir, runs[0])
+        probe = build_windows(first[first["episode_seed"] == first["episode_seed"].iat[0]], window, stride)
+        if list(cached.columns) == list(probe.columns):
+            return cached
     eps = [load_run(data_dir, r) for r in runs]
     if seeds is not None:
         eps = [e[e["episode_seed"].isin(seeds)] for e in eps]

@@ -84,3 +84,74 @@ def plot_paths(layout: tuple[str, ...], paths: dict[str, list[tuple[int, int]]],
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
+
+
+def plot_alpha_grid(summary: pd.DataFrame, metric: str, ylabel: str, path: str | Path, logy: bool = False,
+                    ylim: tuple[float, float] | None = None) -> None:
+    """Week 9 learning-rate grid: small multiples (rows: bump_prob, columns: epsilon schedule) of a per-cell mean
+    from ``summarise_runs`` against alpha, one line per method; a ``<metric>_std`` column, if present, is a band."""
+    bumps, scheds = sorted(summary["bump_prob"].unique()), list(dict.fromkeys(summary["schedule"]))
+    fig, axes = plt.subplots(len(bumps), len(scheds), figsize=(2.9 * len(scheds), 2.6 * len(bumps)),
+                             sharex=True, sharey=True, squeeze=False)
+    for i, bump in enumerate(bumps):
+        for j, sched in enumerate(scheds):
+            ax = axes[i, j]
+            _style(ax)
+            for method, colour in SERIES.items():
+                c = summary[(summary["bump_prob"] == bump) & (summary["schedule"] == sched)
+                            & (summary["method"] == method)].sort_values("alpha")
+                y = c[metric]
+                if f"{metric.removesuffix('_mean')}_std" in c and metric.endswith("_mean"):
+                    sd = c[f"{metric.removesuffix('_mean')}_std"]
+                    ax.fill_between(c["alpha"], y - sd, y + sd, color=colour, alpha=0.15, linewidth=0)
+                ax.plot(c["alpha"], y, color=colour, linewidth=2, marker="o", markersize=4, label=LABELS[method])
+            ax.set_xscale("log")
+            ax.set_xticks(sorted(summary["alpha"].unique()), [f"{a:g}" for a in sorted(summary["alpha"].unique())])
+            ax.minorticks_off()
+            if logy:
+                ax.set_yscale("log")
+            if ylim:
+                ax.set_ylim(*ylim)
+            ax.set_title(f"bump p = {bump}, {sched.replace('_', ' ')}", fontsize=9, color=INK)
+            if i == len(bumps) - 1:
+                ax.set_xlabel("learning rate alpha", fontsize=8, color=MUTED)
+            if j == 0:
+                ax.set_ylabel(ylabel, fontsize=8, color=MUTED)
+    axes[0, -1].legend(frameon=False, fontsize=8, loc="best")
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+FLEETS = {"blind": ("#257de0", "blind fleet"), "monitor": ("#f47230", "monitor (V3)"),
+          "oracle": ("#00b894", "oracle fleet")}  # categorical slots 1-3
+
+
+def plot_retained(summary: pd.DataFrame, path: str | Path,
+                  behaviours=("goal_blocker", "corridor_parker", "shelf_hider", "shelf_squatter")) -> None:
+    """Week 9 full evaluation: throughput retained R = D / D(no saboteur) per behaviour, one panel per layout, bars
+    for the blind, monitored and oracle fleets (error bar: std of D over episodes, divided by the no-saboteur mean),
+    and the idle-robot control (blind) as a dashed line."""
+    layouts = list(dict.fromkeys(summary["layout"]))
+    fig, axes = plt.subplots(1, len(layouts), figsize=(4.2 * len(layouts), 3.2), sharey=True, squeeze=False)
+    for ax, layout in zip(axes[0], layouts):
+        _style(ax)
+        s = summary[summary["layout"] == layout].set_index("condition")
+        base = s.loc["no_saboteur", "deliveries_mean"]
+        width = 0.26
+        for k, (fleet, (colour, label)) in enumerate(FLEETS.items()):
+            rows = s.loc[[f"{b}_{fleet}" for b in behaviours]]
+            x = [i + (k - 1) * width for i in range(len(behaviours))]
+            ax.bar(x, rows["ratio_to_no_saboteur"], width * 0.92, color=colour, label=label,
+                   yerr=rows["deliveries_std"] / base, error_kw={"ecolor": MUTED, "elinewidth": 1, "capsize": 0})
+        ax.axhline(s.loc["idle_robot_blind", "ratio_to_no_saboteur"], color=INK, linestyle="--", linewidth=1,
+                   label="idle-robot control")
+        ax.set_xticks(range(len(behaviours)), [b.replace("_", "\n") for b in behaviours])
+        ax.set_ylim(0, 1)
+        ax.set_title(layout, fontsize=9, color=INK)
+    axes[0, 0].set_ylabel("throughput retained R", fontsize=8, color=MUTED)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=8, loc="lower center", ncol=len(labels))
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    fig.savefig(path, dpi=130)
+    plt.close(fig)

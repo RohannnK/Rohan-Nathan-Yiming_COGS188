@@ -9,6 +9,7 @@ blocker and collides more while exploring; SARSA learns the safer detour.
 """
 from __future__ import annotations
 
+import itertools
 import time
 
 import numpy as np
@@ -18,6 +19,7 @@ from .dp import policy_evaluation, value_iteration
 from .gridworld import AisleGridworld
 
 METHODS = ("sarsa", "q_learning")
+KEYS = ["bump_prob", "method", "schedule", "gamma", "alpha"]
 
 
 def epsilon(schedule: dict, episode: int, n_episodes: int) -> float:
@@ -44,8 +46,11 @@ def eps_greedy(q_row: np.ndarray, eps: float, rng: np.random.Generator) -> int:
 
 
 def train(env: AisleGridworld, method: str, episodes: int, alpha: float, gamma: float, schedule: dict,
-          rng: np.random.Generator) -> tuple[np.ndarray, pd.DataFrame]:
-    """Train one agent. Returns (Q, per-episode log with return, collisions, steps, epsilon)."""
+          rng: np.random.Generator, track_route: bool = False) -> tuple[np.ndarray, pd.DataFrame]:
+    """Train one agent. Returns (Q, per-episode log with return, collisions, steps, epsilon).
+
+    track_route adds the greedy route after each episode ('greedy_route'). It draws no random numbers, so the run is
+    otherwise identical, but it slows training, so time runs without it."""
     if method not in METHODS:
         raise ValueError(f"unknown method {method!r}")
     q = np.zeros((env.n_states, env.n_actions))
@@ -68,16 +73,28 @@ def train(env: AisleGridworld, method: str, episodes: int, alpha: float, gamma: 
             ret, hits, steps = ret + r, hits + hit, steps + 1
         log.append({"episode": ep, "return": ret, "collisions": hits, "steps": steps, "reached_goal": done,
                     "epsilon": eps})
+        if track_route:
+            log[-1]["greedy_route"] = env.route(q.argmax(axis=1))
     return q, pd.DataFrame(log)
 
 
+def settle_episode(routes: pd.Series) -> int:
+    """Episodes until the greedy route stops changing: the first episode from which every greedy route equals the
+    final one (0 if it never changes)."""
+    changed = np.flatnonzero(routes.to_numpy() != routes.iat[-1])
+    return int(changed[-1] + 1) if len(changed) else 0
+
+
 def run_tabular_experiment(cfg: dict, smoke: bool = False) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
-    """Run every bump_prob x method x schedule x gamma x seed. Returns (curves, runs, value-iteration table, paths).
+    """Run every bump_prob x method x schedule x gamma x alpha x seed. Returns (curves, runs, value-iteration table,
+    paths). A list `alphas` replaces the single `alpha`. With `track_route: true` each agent is trained a second time
+    (same seed, so the same run) to record when its greedy route settles, keeping train_seconds clean.
 
     curves: one row per training episode; runs: one row per trained agent with its greedy route, the exact expected
     return of its greedy policy from S (policy evaluation) and V*(S); paths: (bump_prob, method, schedule, gamma,
-    seed) -> tiles of the greedy path.
+    alpha, seed) -> tiles of the greedy path.
     """
+    alphas, track = cfg.get("alphas", [cfg.get("alpha")]), cfg.get("track_route", False)
     seeds, episodes = list(cfg["seeds"]), cfg["episodes"]
     if smoke:
         seeds, episodes = seeds[: cfg["smoke"]["seeds"]], cfg["smoke"]["episodes"]
@@ -92,47 +109,56 @@ def run_tabular_experiment(cfg: dict, smoke: bool = False) -> tuple[pd.DataFrame
                             "optimal_route": env.route(pi), "optimal_path_len": len(env.greedy_path(pi)) - 1})
         for method in METHODS:
             for sched_name, schedule in cfg["schedules"].items():
-                for gamma in cfg["gammas"]:
-                    for seed in seeds:
-                        t0 = time.perf_counter()
-                        q, log = train(env, method, episodes, cfg["alpha"], gamma, schedule,
-                                       np.random.default_rng(seed))
-                        secs = time.perf_counter() - t0
-                        pi = q.argmax(axis=1)
-                        key = dict(bump_prob=bump, method=method, schedule=sched_name, gamma=gamma, seed=seed)
-                        curves.append(log.assign(**key))
-                        paths[tuple(key.values())] = env.greedy_path(pi)
-                        tail = log.tail(min(100, episodes))
-                        runs.append({**key, "route": env.route(pi), "path_len": len(env.greedy_path(pi)) - 1,
-                                     "greedy_value": policy_evaluation(env, pi, gamma)[env.start],
-                                     "v_star_start": optimal[gamma],
-                                     "train_return_last100": tail["return"].mean(),
-                                     "collisions_last100": tail["collisions"].mean(),
-                                     "deadlock_rate_last100": (tail["collisions"] > 0).mean(),
-                                     "collisions_total": int(log["collisions"].sum()),
-                                     "env_steps": int(log["steps"].sum()), "train_seconds": secs})
+                for gamma, alpha, seed in itertools.product(cfg["gammas"], alphas, seeds):
+                    t0 = time.perf_counter()
+                    q, log = train(env, method, episodes, alpha, gamma, schedule, np.random.default_rng(seed))
+                    secs = time.perf_counter() - t0
+                    pi = q.argmax(axis=1)
+                    key = dict(bump_prob=bump, method=method, schedule=sched_name, gamma=gamma, alpha=alpha, seed=seed)
+                    curves.append(log.assign(**key))
+                    paths[tuple(key.values())] = env.greedy_path(pi)
+                    tail = log.tail(min(100, episodes))
+                    runs.append({**key, "route": env.route(pi), "path_len": len(env.greedy_path(pi)) - 1,
+                                 "greedy_value": policy_evaluation(env, pi, gamma)[env.start],
+                                 "v_star_start": optimal[gamma],
+                                 "train_return_last100": tail["return"].mean(),
+                                 "collisions_last100": tail["collisions"].mean(),
+                                 "deadlock_rate_last100": (tail["collisions"] > 0).mean(),
+                                 "collisions_total": int(log["collisions"].sum()),
+                                 "env_steps": int(log["steps"].sum()), "train_seconds": secs})
+                    if track:
+                        _, tracked = train(env, method, episodes, alpha, gamma, schedule, np.random.default_rng(seed),
+                                           track_route=True)
+                        if not tracked["return"].equals(log["return"]):
+                            raise RuntimeError("the route-tracking rerun diverged from the timed run")
+                        n = settle_episode(tracked["greedy_route"])
+                        runs[-1].update(settle_episode=n, settle_env_steps=int(log["steps"].iloc[:n].sum()))
     return pd.concat(curves, ignore_index=True), pd.DataFrame(runs), pd.DataFrame(vi_rows), paths
 
 
 def summarise_runs(runs: pd.DataFrame) -> pd.DataFrame:
-    """Mean and std over seeds per bump_prob x method x schedule x gamma, plus the share of seeds whose greedy route is the aisle."""
-    g = runs.groupby(["bump_prob", "method", "schedule", "gamma"])
+    """Mean and std over seeds per bump_prob x method x schedule x gamma x alpha, plus the share of seeds whose greedy
+    route is the aisle and whose greedy policy is optimal (value equal to V*(S))."""
+    g = runs.groupby(KEYS)
     cols = ["train_return_last100", "collisions_last100", "deadlock_rate_last100", "collisions_total", "greedy_value", "path_len",
-            "env_steps", "train_seconds"]
+            "env_steps", "train_seconds"] + [c for c in ("settle_episode", "settle_env_steps") if c in runs]
     out = g[cols].agg(["mean", "std"])
     out.columns = [f"{c}_{s}" for c, s in out.columns]
     out["aisle_share"] = g["route"].apply(lambda r: (r == "aisle").mean())
     out["detour_share"] = g["route"].apply(lambda r: (r == "detour").mean())
+    optimal = (runs["greedy_value"] - runs["v_star_start"]).abs() < 1e-6
+    out["optimal_share"] = optimal.groupby([runs[k] for k in KEYS]).mean()
     out["v_star_start"] = g["v_star_start"].first()
     out["seeds"] = g.size()
     return out.reset_index()
 
 
-def modal_paths(paths: dict, bump_prob: float, schedule: str, gamma: float) -> dict[str, list[tuple[int, int]]]:
-    """The most common greedy path across seeds, per method, for one cell of the experiment."""
+def modal_paths(paths: dict, bump_prob: float, schedule: str, gamma: float,
+                alpha: float | None = None) -> dict[str, list[tuple[int, int]]]:
+    """The most common greedy path across seeds, per method, for one cell of the experiment (alpha None: any)."""
     out = {}
     for method in METHODS:
-        cands = [tuple(p) for (b, m, s, g, _), p in paths.items()
-                 if (b, m, s, g) == (bump_prob, method, schedule, gamma)]
+        cands = [tuple(p) for (b, m, s, g, a, _), p in paths.items()
+                 if (b, m, s, g) == (bump_prob, method, schedule, gamma) and alpha in (None, a)]
         out[method] = list(max(set(cands), key=cands.count))
     return out
