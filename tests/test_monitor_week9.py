@@ -1,0 +1,63 @@
+"""Week 9 monitor: feature ablation, local search and hold-one-behaviour-out on the synthetic logs."""
+import numpy as np
+import pytest
+
+from monitor_helpers import synthetic_runs
+from warehouse_sabotage.monitor.ablation import FEATURE_SETS, evaluate, run_feature_ablation, splits
+from warehouse_sabotage.monitor.dataset import build_windows
+from warehouse_sabotage.monitor.features import FEATURES
+from warehouse_sabotage.monitor.generalisation import leave_one_behaviour_out
+from warehouse_sabotage.monitor.search import Landscape, compare_search, exhaustive, hill_climb, simulated_annealing
+
+
+@pytest.fixture(scope="module")
+def frames():
+    eps = synthetic_runs(n_seeds=20, steps=120, seed=0)
+    return {w: build_windows(eps, w, w // 2) for w in (10, 20)}
+
+
+def test_feature_sets():
+    assert len(FEATURE_SETS) == 19 and FEATURE_SETS["full"] == FEATURES
+    assert set(FEATURE_SETS["drop_work_features"]) == set(FEATURES) - {"deliveries", "unrequested_carried"}
+    assert all(set(cols) <= set(FEATURES) for cols in FEATURE_SETS.values())
+
+
+def test_ablation_detects_the_parked_saboteur(frames):
+    abl = run_feature_ablation(frames, (0,), 20, {"full": FEATURES, "only_activity": FEATURE_SETS["only_activity"]})
+    assert list(abl["name"]) == ["window_10", "window_20", "full", "only_activity"]
+    full = abl[abl["name"] == "full"].iloc[0]
+    assert full["test_detection_rate"] == 1.0 and full["test_false_positive_rate"] <= 0.05
+    # the window sweep at 20 is the same fit as the full feature set
+    assert abl.loc[abl["name"] == "window_20", "tau"].iat[0] == full["tau"]
+
+
+def test_search_never_beats_exhaustive_and_traces_are_monotone(frames):
+    land = Landscape(frames, persists=(1, 2), quantiles=np.linspace(0.5, 0.99, 10))
+    grid = exhaustive(land)
+    assert len(grid) == 2 * 10 * 2
+    for fn in (hill_climb, simulated_annealing):
+        res = fn(land, np.random.default_rng(0), budget=15)
+        assert res["calls"] == 15 and len(res["trace"]) == 15
+        assert np.all(np.diff(res["trace"]) >= 0) and res["best_j"] <= grid["objective"].max() + 1e-12
+    runs, traces, _ = compare_search(land, budget=10, runs=2)
+    assert len(runs) == 4 and (runs["gap_to_optimum"] >= -1e-12).all() and len(traces) == 40
+    assert set(land.report(grid.loc[grid["objective"].idxmax(), "state"])) >= {"test_detection_rate", "persist"}
+
+
+def test_hold_one_behaviour_out_never_trains_on_the_held_out_behaviour(frames, monkeypatch):
+    w = frames[20].copy()
+    w.loc[w["condition"] == "sabotage", ["saboteur_behaviour", "condition"]] = "parker"
+    w.loc[w["condition"] == "clean", "condition"] = "no_saboteur"
+    seen = []
+    import warehouse_sabotage.monitor.generalisation as gen
+
+    def spy(train, val, test, **kw):
+        seen.append((set(train["saboteur_behaviour"]), set(test["episode_seed"]) & set(train["episode_seed"])))
+        return evaluate(train, val, test, **kw) if "parker" in set(train["saboteur_behaviour"]) else {}
+
+    monkeypatch.setattr(gen, "evaluate", spy)
+    rows = leave_one_behaviour_out(w, (0,), behaviours=("parker",))
+    assert list(rows["mode"]) == ["held_out", "seen"]
+    (held_beh, held_overlap), (seen_beh, seen_overlap) = seen
+    assert "parker" not in held_beh and "parker" in seen_beh and not held_overlap and not seen_overlap
+

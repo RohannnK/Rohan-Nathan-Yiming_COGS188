@@ -1,0 +1,20 @@
+# Week 9 monitor selection and evaluation on the logged Week 7 data (seeds 2000-2059, no new simulation).
+# scripts/week9_monitor.py --config configs/week9_monitor.yaml [--tasks ablation search generalisation] [--smoke]
+prefix: week7_data
+window_lengths: [10, 15, 20, 25, 30, 35, 40]   # stride = window // 2 (20 -> 10 is Version 2)
+base_window: 20
+split_seeds: [0, 1, 2]                         # 0 is the Version 2 split (correctness anchor)
+search:                                        # fixed before any run
+  split_seed: 0
+  budget: 150                                  # objective calls per run
+  runs: 20                                     # independent runs per method
+  seed: 0
+  max_fpr: 0.05
+  fpr_penalty: 20.0
+  ttd_weight: 0.001
+smoke:
+  seeds: [2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011]
+  window_lengths: [20, 30]
+  split_seeds: [0]
+  budget: 20
+  runs: 2

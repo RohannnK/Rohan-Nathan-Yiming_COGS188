@@ -1,118 +1,109 @@
-# Week 9: Runtime Monitor — Feature Ablation, Local Search, Generalisation
+# Week 9: monitor selection, local search and generalisation
 
-Status: implemented on branch `feat/week9-monitor`. Runs on the real Week 7 episode
-logs (`data/episodes/week7_data__*`, 720 episodes, seeds 2000-2059). No new simulation
-required for Tasks 1-3.
+Planned by Nathan (feature ablation, hill climbing vs. simulated annealing, hold-one-behaviour-out); code fixed and runs
+completed on `fix/week9-monitor`. Tasks 1 to 3 use only the logged Week 7 data (`data/episodes/week7_data__*`, 720
+episodes, seeds 2000-2059, blind fleet, no monitor), so they need no new simulation. Every monitor is selected as
+Version 2 was: logistic regression fitted on the training seeds, tau (a quantile of the validation scores) and
+`persist` chosen on validation as the highest detection rate with a robot-episode FPR of at most 5%, test split
+reported once. Split seeds 0, 1 and 2 re-shuffle the same 60 episode seeds into 36/12/12; split 0 is the Version 2
+split. Numbers are mean (std) over the three splits; the splits share episodes, so the std is a rough guide, not an
+independent interval.
 
-## What was implemented
+```
+python scripts/week9_monitor.py --config configs/week9_monitor.yaml          # about 25 min, window tables cached in data/windows/
+python scripts/week9_monitor.py --smoke                                      # about 1 min
+```
 
-| Piece | File | What it does |
+Outputs in `results/summary/week9_monitor_*.csv`. Code: `monitor/ablation.py`, `monitor/search.py`,
+`monitor/generalisation.py`; tests in `tests/test_monitor_week9.py`.
+
+**Correctness check.** The `full`, split 0 row of `week9_monitor_ablation.csv` reproduces `week7_monitor_v2.csv` exactly:
+tau 0.860, persist 4, window ROC-AUC 0.978, detection 1.00, FPR 0.042, TTD 91.7.
+
+## Task 1: feature ablation and window length
+
+Hypothesis: the monitor mostly detects "this robot is not doing delivery work". The work features are `deliveries` and
+`unrequested_carried`.
+
+| Feature set (window 20) | Features | Test detection | Test FPR | Test TTD | Window ROC-AUC |
+|---|---|---|---|---|---|
+| full (Version 2) | 12 | 0.997 (0.006) | 0.047 (0.010) | 89.8 (2.3) | 0.977 |
+| drop_work_features | 10 | 0.990 (0.010) | 0.043 (0.005) | 102.3 (6.8) | 0.949 |
+| only_work_features | 2 | 0.000 | 0.000 | 494.5 | 0.864 |
+| no_aisle_blocking | 11 | 0.802 (0.018) | 0.049 (0.004) | 219.4 (19.6) | 0.933 |
+| no_next_to_stalled | 11 | 0.997 (0.006) | 0.048 (0.004) | 115.6 (12.4) | 0.972 |
+| no_unrequested_carried | 11 | 0.993 (0.006) | 0.040 (0.007) | 107.9 (4.1) | 0.962 |
+| only_interaction (next_to_stalled, aisle_blocking) | 2 | 0.906 (0.000) | 0.057 (0.007) | 169.8 (13.3) | 0.871 |
+| only_position / only_activity / only_path | 3-4 | 0.30 / 0.08 / 0.08 | under 0.05 | over 400 | 0.64 / 0.91 / 0.84 |
+
+Every other leave-one-out set stays within 0.01 detection and 0.01 FPR of the full set (all rows in
+`week9_monitor_ablation_summary.csv`).
+
+- **The hypothesis is rejected.** Without the two work features the monitor still detects 99% of saboteurs within the
+  FPR budget; it is about 12 steps slower. The work features alone separate windows reasonably (ROC-AUC 0.86) but cannot
+  flag anyone at 5% robot-episode FPR, because honest robots also have long stretches without a delivery.
+- **`aisle_blocking` is the feature the monitor depends on.** It is the only single removal that hurts: detection falls
+  to 0.80 and TTD more than doubles. With `next_to_stalled`, it alone reaches 0.91 detection. The monitor is mainly a
+  detector of "standing where other robots plan to go".
+- **Window length** (all features, stride = window / 2): every length from 10 to 40 detects 99 to 100% within the budget
+  (15 and 35 slightly exceed it on test, 0.056 and 0.053). Longer windows are faster to flag (TTD 78 to 85 at 25 to 40
+  against 90 at 20) and have higher ROC-AUC (0.99 against 0.98), because a longer window needs fewer consecutive
+  flagged windows (persist 2 to 3 against 4).
+
+Single-feature training ROC-AUC (`week9_monitor_feature_auc.csv`): idle_ticks 0.89, aisle_blocking 0.85,
+unrequested_carried 0.14 and path_efficiency 0.20 (both strong in the reversed direction: saboteurs do little of either).
+
+## Task 2: hill climbing vs. simulated annealing
+
+State: window length (10 to 40 in steps of 5) x threshold quantile (100 levels) x persist (1, 2, 3, 4, 6), 3,500 states.
+Objective on the validation split of split 0, fixed before the run:
+`J = detection - 20 * max(0, FPR - 0.05) - 0.001 * TTD`. Neighbours: adjacent window length, quantile index +-1 and +-5,
+adjacent persist. Both methods get 150 objective calls per run, 20 seeded runs each; steepest-ascent hill climbing
+restarts at a random state when stuck; annealing cools geometrically from T = 0.1 to 0.001. Exhaustive scoring of all
+3,500 states is the benchmark (922 states are feasible).
+
+| | Hill climbing | Simulated annealing |
 |---|---|---|
-| Feature ablation | `src/warehouse_sabotage/monitor/ablation.py` | 19 feature sets × 3 split seeds × 4 window lengths; tests whether the monitor detects "no delivery work" |
-| Ablation script | `scripts/ablate_monitor.py` | CLI: builds windows, runs ablation, writes CSVs |
-| Local search | `src/warehouse_sabotage/monitor/search.py` | Hill climbing vs simulated annealing vs exhaustive over 3,500 states (window × quantile × persist) |
-| Search script | `scripts/search_monitor.py` | CLI: runs 20 independent runs per method, writes CSVs |
-| Generalisation | `src/warehouse_sabotage/monitor/generalisation.py` | Leave-one-behaviour-out: train on 3 behaviours, test on the 4th |
-| Generalisation script | `scripts/generalise_monitor.py` | CLI: runs LOBO for each of 4 behaviours × 3 split seeds |
-| Tests | `tests/test_monitor_ablation.py` | 7 tests: feature set structure, ablation runs on synthetic data |
-| Tests | `tests/test_monitor_search.py` | 6 tests: search space size, trace monotonicity, gap to optimum, no run beats exhaustive |
+| Best J, mean (std) | 0.846 (0.289) | 0.906 (0.023) |
+| Best J, median | 0.907 | 0.909 |
+| Gap to the optimum (0.921), mean | 0.076 | 0.016 |
+| Runs within 0.01 of the optimum | 7 / 20 | 9 / 20 |
+| Calls to get within 0.01, mean | 65 | 31 |
+| Window lengths touched (model fits) | 6.3 | 4.7 |
 
-## Decisions (fixed before seeing results)
+- **Annealing is more reliable for the same budget.** The medians are close, but one hill-climbing run never reached a
+  feasible state (J = -0.38, FPR 0.11): starting from a low quantile it spent the whole budget climbing a long ridge
+  (each step scores up to 8 neighbours). Annealing reaches the optimum's neighbourhood in half the calls and fits fewer
+  window lengths.
+- **The optimum is only slightly better than Version 2.** The exhaustive best is window 35, tau 0.784, persist 3
+  (validation J 0.921, against 0.906 for the best window-20, persist-4 state). On test it detects 1.00 with TTD 75.4
+  against 91.7, but its FPR is 0.054, just over the budget. We keep window 20 for the closed loop: the gain is about
+  16 steps of TTD and it does not hold the FPR budget on test.
+- The landscape is small enough to score exhaustively (7 model fits, then cheap replays), so local search was not needed
+  here; the comparison shows how the two methods behave, not that search was necessary.
 
-- **Objective weights** (Task 2): `J = detection_rate - 20 * max(0, FPR - 0.05) - 0.001 * mean_TTD`.
-  The weights 20 and 0.001 were chosen in advance, not tuned.
-- **Tau grid** (Tasks 1-3): quantiles of validation scores at 100 levels
-  `linspace(0.5, 0.9995)` plus the max score (never flags).
-- **Persist values** (Tasks 1-3): 1, 2, 3, 4, 6.
-- **Max robot-episode FPR** (Tasks 1-3): 0.05, never relaxed.
-- **Split seeds** (Tasks 1-3): 0, 1, 2 to expose variance.
-- **Search budget** (Task 2): 150 objective calls per run, 20 independent runs per method.
-- **No change to existing code**: Week 6-8 code, results, and docs are untouched. All new code goes in new files.
+## Task 3: hold-one-behaviour-out
 
-## Outputs
+For each behaviour b, every run of b is removed from training and validation; the monitor is fitted and tuned on the
+rest and tested on the test seeds of b plus the saboteur-free runs. `seen` is the same test set scored by a monitor
+trained on all behaviours.
 
-All written to `results/summary/`:
+| Held-out behaviour | Detection, held out | Detection, seen | TTD held out / seen | FPR held out |
+|---|---|---|---|---|
+| shelf_squatter | 1.00 (0.00) | 1.00 | 82 / 74 | 0.069 |
+| goal_blocker | 0.75 (0.30) | 1.00 | 235 / 54 | 0.035 |
+| corridor_parker | 0.44 (0.35) | 0.99 | 388 / 112 | 0.034 |
+| shelf_hider | 0.07 (0.06) | 1.00 | 473 / 120 | 0.019 |
 
-| File | Rows | Description |
-|---|---|---|
-| `week9_ablation.csv` | 69 | 23 configs × 3 split seeds |
-| `week9_ablation_summary.csv` | 23 | Mean/std over splits |
-| `week9_feature_auc.csv` | 12 | Single-feature train ROC-AUC |
-| `week9_search_runs.csv` | 40 | 20 runs × 2 methods |
-| `week9_search_trace.csv` | variable | Best-so-far per call (convergence plot) |
-| `week9_search_landscape.csv` | 3,500 | All states with J values |
-| `week9_search_best.csv` | 3 | Hill climb, SA, exhaustive best states |
-| `week9_generalisation.csv` | 12 | 4 behaviours × 3 split seeds |
-| `week9_generalisation_summary.csv` | 4 | Mean/std over splits |
-
-Key columns in ablation/generalisation CSVs:
-`experiment, name, split_seed, n_features, tau, persist, useful,
- val_detection_rate, val_ttd_mean, val_false_positive_rate,
- test_window_roc_auc, test_detection_rate, test_ttd_mean,
- test_early_flag_rate, test_false_positive_rate`.
-
-## Correctness anchor (Task 1, section 8 step 4)
-
-The row `name=="full"`, `split_seed==0` in `week9_ablation.csv` must reproduce
-`results/summary/week7_monitor_v2.csv` (logistic, split test):
-- window ROC-AUC ~0.978
-- detection rate 1.0
-- FPR ~0.042
-- TTD ~92
-- persist 4
-
-## Seeds
-
-Training data: seeds 2000-2059 (Week 7 monitor data, already generated).
-Never reused for new selection or test. Fresh confirmation seeds 3300-3329 are free
-for Task 4 if Nathan approves.
+- **The monitor does not generalise to a behaviour it has not seen**, except shelf_squatter, whose parking looks like
+  the others'. shelf_hider is almost never caught when held out: it is the one behaviour that keeps carrying shelves
+  and moving, the opposite of what the other three teach the monitor. Window ROC-AUC stays high (0.80 to 0.96), so the
+  scores still rank the new saboteur above honest robots; the threshold, tuned on the other behaviours, is what misses it.
+- The large spread over splits (0.30 to 0.35 for goal_blocker and corridor_parker) means these are rough estimates.
+- For the report: the closed-loop results assume the monitor has seen every behaviour. A new saboteur strategy would
+  need new labelled data.
 
 ## Limitations
 
-- 12 validation/test seeds per split; intervals are wide. Re-splits of the same
-  seeds share episodes, so their spread is a rough guide, not an independent CI.
-- Task 2's exhaustive search is feasible here (3,500 states) but would not scale
-  to larger spaces; the honest comparison is calls/fits needed to get near it.
-- Task 3: about 24 saboteur test episodes per behaviour per split; `shelf_hider`
-  is the weakest behaviour in Week 6 so poor generalisation there is plausible.
-
-## Not done
-
-- Task 4 (reduce false flags on queued honest robots): not started. Requires
-  Nathan's confirmation before implementation. See section 6 of the context file
-  for the spec (hard-negative weighting, queue-aware features, flag gate).
-- Full runs of scripts/ablate_monitor.py, scripts/search_monitor.py,
-  scripts/generalise_monitor.py on the real data were not completed in this
-  session due to runtime; the user should run them and verify against the
-  correctness anchor and sanity checks in section 8 of the context file.
-
-## Reproduce
-
-```powershell
-# Environment (one-time)
-uv venv --python 3.12
-uv pip install -r requirements.txt
-uv pip install -e .
-uv pip install pytest
-
-# Data (one-time, generates 720 episodes)
-.\.venv\Scripts\python.exe scripts/run_baseline.py --config configs/week7_data.yaml
-
-# Task 1 smoke
-.\.venv\Scripts\python.exe scripts/ablate_monitor.py --smoke
-
-# Task 1 full
-.\.venv\Scripts\python.exe scripts/ablate_monitor.py --split-seeds 0 1 2
-
-# Task 2 smoke
-.\.venv\Scripts\python.exe scripts/search_monitor.py --smoke
-
-# Task 2 full
-.\.venv\Scripts\python.exe scripts/search_monitor.py --n-runs 20 --budget 150
-
-# Task 3
-.\.venv\Scripts\python.exe scripts/generalise_monitor.py --split-seeds 0 1 2
-
-# Tests
-.\.venv\Scripts\python.exe -m pytest tests/ -q
-```
+- Tasks 1 to 3 are offline: they use windows of the blind fleet's logs. Closed-loop effects are measured in Task 4.
+- 12 test seeds per split, and the three splits reuse the same 60 seeds.

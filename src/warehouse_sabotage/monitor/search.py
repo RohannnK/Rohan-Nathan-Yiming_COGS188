@@ -1,16 +1,17 @@
-"""Local search over the monitor's window length, threshold and persistence: hill climbing vs simulated annealing.
+"""Local search over the monitor's window length, threshold and persistence: hill climbing vs. simulated annealing (L04).
 
-State = (window length, threshold quantile index, persistence index). For a window length the logistic model is fitted
-once on the training seeds (cached, and the expensive part), and the threshold is a quantile of the validation scores,
-so changing the threshold or persistence only replays validation windows. Objective, on the validation split only:
+State = (window length, threshold quantile index, persistence index): 7 x 100 x 5 = 3,500 states. For one window length
+the logistic model is fitted once on the training seeds (cached: the expensive part), and the threshold is a quantile of
+the validation scores, so moving in the other two coordinates only replays validation windows. Objective, on the
+validation split only, with weights fixed before any run:
 
-    J = detection_rate - fpr_penalty * max(0, robot-episode FPR - max_fpr) - ttd_weight * mean TTD
+    J = detection_rate - 20 * max(0, robot-episode FPR - 0.05) - 0.001 * mean TTD
 
-A feasible, fast, accurate monitor scores highest; a monitor over the FPR budget is penalised, not forbidden, so the
-search landscape stays connected. Both searches get the same budget of objective calls. Because the space is small
-(window lengths x 100 quantiles x persistence values), ``exhaustive`` scores every state and is the benchmark: it says how
-close each local search gets and whether local search was needed at all. ``fits`` counts distinct window lengths a run
-visited, the proxy for the expensive part (one model fit per length). The test split is read only by ``Landscape.report``.
+A monitor over the FPR budget is penalised rather than forbidden, so the landscape stays connected. Both searches get
+the same budget of objective calls (a revisited state still costs a call). The space is small enough to score every
+state (``exhaustive``), which is the benchmark: how close each local search gets, and in how many calls. ``fits``
+counts the distinct window lengths a run touched, a proxy for wall-clock cost. Only ``Landscape.report`` reads the test
+split, once, for the chosen state.
 """
 from __future__ import annotations
 
@@ -20,11 +21,14 @@ import numpy as np
 import pandas as pd
 
 from ..eval.metrics import detection_metrics, monitor_report
-from .ablation import candidate_taus
-from .dataset import split_by_seed
+from .ablation import PERSISTS, splits
 from .features import FEATURES
 from .logistic import fit_logistic
 from .selection import Replay
+
+WINDOW_LENGTHS = (10, 15, 20, 25, 30, 35, 40)
+QUANTILES = np.linspace(0.5, 0.9995, 100)
+BUDGET = 150
 
 State = tuple  # (window length, quantile index, persistence index)
 
@@ -39,23 +43,22 @@ class _Fit:
 
 
 class Landscape:
+    """Cached objective over the state space; ``windows_by_length`` maps window length -> build_windows output."""
+
     def __init__(self, windows_by_length: dict[int, pd.DataFrame], split_seed: int = 0, features=FEATURES,
-                 max_fpr: float = 0.05, quantiles=None, persists=(1, 2, 3, 4, 6), ttd_weight: float = 0.001,
-                 fpr_penalty: float = 20.0, seed: int = 0):
-        self.frames, self.split_seed, self.features, self.seed = windows_by_length, split_seed, features, seed
+                 max_fpr: float = 0.05, quantiles=QUANTILES, persists=PERSISTS, ttd_weight: float = 0.001,
+                 fpr_penalty: float = 20.0):
+        self.frames, self.split_seed, self.features = windows_by_length, split_seed, features
         self.lengths = sorted(windows_by_length)
-        self.quantiles = np.linspace(0.5, 0.9995, 100) if quantiles is None else np.asarray(quantiles, float)
-        self.persists, self.max_fpr = tuple(persists), max_fpr
-        self.ttd_weight, self.fpr_penalty = ttd_weight, fpr_penalty
+        self.quantiles, self.persists = np.asarray(quantiles, float), tuple(persists)
+        self.max_fpr, self.ttd_weight, self.fpr_penalty = max_fpr, ttd_weight, fpr_penalty
         self._fits: dict[int, _Fit] = {}
         self._scores: dict[State, dict] = {}
 
     def fit(self, w: int) -> _Fit:
         if w not in self._fits:
-            windows = self.frames[w]
-            split = split_by_seed(windows, seed=self.split_seed)
-            train, val, test = (windows[split == s] for s in ("train", "val", "test"))
-            model = fit_logistic(train, features=self.features, seed=self.seed)
+            train, val, test = splits(self.frames[w], self.split_seed)
+            model = fit_logistic(train, features=self.features, seed=self.split_seed)
             v = model.score(val)
             self._fits[w] = _Fit(model, test, v, np.quantile(v, self.quantiles), Replay(val))
         return self._fits[w]
@@ -65,7 +68,7 @@ class Landscape:
             w, qi, pi = state
             f = self.fit(w)
             m = detection_metrics(f.replay.flags(f.val_score > f.taus[qi], self.persists[pi]))
-            fpr, det, ttd = m["false_positive_rate"], m["detection_rate"], m["ttd_mean"]
+            det, fpr, ttd = m["detection_rate"], m["false_positive_rate"], m["ttd_mean"]
             j = det - self.fpr_penalty * max(0.0, fpr - self.max_fpr) - self.ttd_weight * ttd
             self._scores[state] = {"objective": j, "detection_rate": det, "false_positive_rate": fpr, "ttd_mean": ttd}
         return self._scores[state]
@@ -74,12 +77,14 @@ class Landscape:
         return self.metrics(state)["objective"]
 
     def states(self):
-        return ((w, qi, pi) for w in self.lengths for qi in range(len(self.quantiles)) for pi in range(len(self.persists)))
+        return [(w, qi, pi) for w in self.lengths for qi in range(len(self.quantiles)) for pi in range(len(self.persists))]
 
     def random_state(self, rng) -> State:
-        return (int(rng.choice(self.lengths)), int(rng.integers(len(self.quantiles))), int(rng.integers(len(self.persists))))
+        return (self.lengths[int(rng.integers(len(self.lengths)))], int(rng.integers(len(self.quantiles))),
+                int(rng.integers(len(self.persists))))
 
     def neighbours(self, state: State) -> list[State]:
+        """Adjacent window length; quantile index +-1 and +-5; adjacent persistence."""
         w, qi, pi = state
         k = self.lengths.index(w)
         out = [(self.lengths[j], qi, pi) for j in (k - 1, k + 1) if 0 <= j < len(self.lengths)]
@@ -92,8 +97,20 @@ class Landscape:
         return {"window": w, "quantile": float(self.quantiles[qi]), "tau": float(self.fit(w).taus[qi]),
                 "persist": self.persists[pi]}
 
+    def report(self, state: State) -> dict:
+        """Test-split metrics of one state (call once, for the chosen state)."""
+        w, qi, pi = state
+        f = self.fit(w)
+        rep = monitor_report(f.test, f.model.score(f.test), f.taus[qi], self.persists[pi])
+        return {**self.describe(state), **{f"test_{k}": v for k, v in rep.items()}}
+
+
+class _Done(Exception):
+    pass
+
+
 class _Run:
-    """Counts objective calls (cache hits included), tracks the best state and the best-so-far trace."""""""""
+    """Counts objective calls, keeps the best state and the best-so-far trace (one entry per call)."""
 
     def __init__(self, land: Landscape, budget: int):
         self.land, self.budget, self.calls = land, budget, 0
@@ -111,15 +128,11 @@ class _Run:
         return j
 
     def result(self) -> dict:
-        return {"best_state": self.best_state, "best_j": self.best_j, "trace": self.trace,
-                "calls": self.calls, "fits": len(self.lengths)}
+        return {"best_state": self.best_state, "best_j": self.best_j, "trace": self.trace, "calls": self.calls,
+                "fits": len(self.lengths)}
 
 
-class _Done(Exception):
-    pass
-
-
-def hill_climb(land: Landscape, rng, budget: int) -> dict:
+def hill_climb(land: Landscape, rng, budget: int = BUDGET) -> dict:
     """Steepest-ascent hill climbing with random restarts: move to the best neighbour until none improves."""
     run = _Run(land, budget)
     try:
@@ -129,27 +142,28 @@ def hill_climb(land: Landscape, rng, budget: int) -> dict:
             while True:
                 nbrs = land.neighbours(s)
                 vals = [run(n) for n in nbrs]
-                j = int(np.argmax(vals))
-                if vals[j] <= cur:
+                k = int(np.argmax(vals))
+                if vals[k] <= cur:
                     break
-                s, cur = nbrs[j], vals[j]
+                s, cur = nbrs[k], vals[k]
     except _Done:
         pass
     return run.result()
 
 
-def simulated_annealing(land: Landscape, rng, budget: int, t_start: float = 0.1, t_end: float = 0.001) -> dict:
-    """Random neighbour each step; accept a worse state with probability exp(delta / T), T cooling geometrically."""
+def simulated_annealing(land: Landscape, rng, budget: int = BUDGET, t_start: float = 0.1,
+                        t_end: float = 0.001) -> dict:
+    """One random neighbour per call; accept a worse one with probability exp(dJ / T), T cooling geometrically."""
     run = _Run(land, budget)
     try:
         s = land.random_state(rng)
         cur = run(s)
         while True:
-            t = t_start * (t_end / t_start) ** (run.calls / budget)
+            temp = t_start * (t_end / t_start) ** (run.calls / budget)
             nbrs = land.neighbours(s)
             n = nbrs[int(rng.integers(len(nbrs)))]
             j = run(n)
-            if j >= cur or rng.random() < np.exp((j - cur) / t):
+            if j >= cur or rng.random() < np.exp((j - cur) / temp):
                 s, cur = n, j
     except _Done:
         pass
@@ -157,25 +171,23 @@ def simulated_annealing(land: Landscape, rng, budget: int, t_start: float = 0.1,
 
 
 def exhaustive(land: Landscape) -> pd.DataFrame:
-    """Every state's validation metrics (the benchmark for both searches)."""
-    rows = [{"window": w, "quantile": float(land.quantiles[qi]), "persist": land.persists[pi],
-             "state": (w, qi, pi), **land.metrics((w, qi, pi))} for w, qi, pi in land.states()]
-    return pd.DataFrame(rows)
+    """Validation metrics of every state (the benchmark for both searches)."""
+    return pd.DataFrame([{**land.describe(s), "state": s, **land.metrics(s)} for s in land.states()])
 
 
-def compare_search(land: Landscape, budget: int = 150, runs: int = 20, seed: int = 0, tolerance: float = 0.01) -> dict:
-    """Run both searches ``runs`` times with the same budget. Returns (per-run table, trace table, landscape table)."""
+def compare_search(land: Landscape, budget: int = BUDGET, runs: int = 20, seed: int = 0, tolerance: float = 0.01):
+    """Both searches ``runs`` times with the same budget and seeds. Returns (per-run table, trace table, landscape)."""
     grid = exhaustive(land)
-    best = grid.loc[grid["objective"].idxmax()]
+    opt = grid["objective"].max()
     rows, traces = [], []
     for method, fn in (("hill_climbing", hill_climb), ("simulated_annealing", simulated_annealing)):
         for r in range(runs):
-            res = fn(land, np.random.default_rng((seed, r)), budget)
+            res = fn(land, np.random.default_rng([seed, r]), budget)
             trace = np.asarray(res["trace"])
-            hit = np.nonzero(trace >= best["objective"] - tolerance)[0]
-            rows.append({"method": method, "run": r, "best_objective": res["best_j"],
-                         "gap_to_optimum": float(best["objective"] - res["best_j"]),
-                         "hit_optimum": bool(len(hit)), "calls_to_optimum": float(hit[0] + 1) if len(hit) else np.nan,
-                         "calls": res["calls"], "fits": res["fits"], "best_state": res["best_state"]})
+            hit = np.flatnonzero(trace >= opt - tolerance)
+            rows.append({"method": method, "run": r, "best_objective": res["best_j"], "gap_to_optimum": opt - res["best_j"],
+                         "near_optimum": bool(len(hit)), "calls_to_near_optimum": hit[0] + 1 if len(hit) else np.nan,
+                         "calls": res["calls"], "fits": res["fits"], **land.describe(res["best_state"]),
+                         **{k: v for k, v in land.metrics(res["best_state"]).items() if k != "objective"}})
             traces += [{"method": method, "run": r, "call": i + 1, "best_so_far": v} for i, v in enumerate(trace)]
     return pd.DataFrame(rows), pd.DataFrame(traces), grid
