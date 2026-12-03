@@ -2,6 +2,7 @@
 
 python scripts/train_monitor.py [--prefix week7_data] [--window 20] [--stride 10] [--persist 1]
 python scripts/train_monitor.py --selection episode --suffix _v2     # Version 2
+python scripts/train_monitor.py --selection episode --gate --suffix _v3     # Version 3 (Week 9 delivering gate)
 Reads data/episodes/<prefix>__*/, writes results/summary/week7_monitor<suffix>.csv, week7_coefficients<suffix>.csv and
 the two monitors to data/models/. Version 1 (--selection window) fixes the window false-positive rate; Version 2
 (--selection episode) chooses the threshold and persistence on the validation split by robot-episode false-positive rate.
@@ -35,6 +36,8 @@ p.add_argument("--persists", type=int, nargs="+", default=[1, 2, 3, 4, 6], help=
 p.add_argument("--min-detection", type=float, default=0.5, help="detection rate below which a selection counts as not useful")
 p.add_argument("--suffix", default="", help="appended to every output name, so Version 1 files are kept")
 p.add_argument("--seed", type=int, default=0)
+p.add_argument("--gate", action="store_true",
+               help="Version 3: never flag a window in which the robot carries a requested shelf towards the goals")
 args = p.parse_args()
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("train_monitor")
@@ -54,6 +57,7 @@ log.info("%d windows from %d runs; episodes per split: %s", len(windows), len(ru
 train, val, test = (windows[windows["split"] == s] for s in ("train", "val", "test"))
 
 model = fit_logistic(train, seed=args.seed)
+model.gate = args.gate
 if args.selection == "window":
     rule = fit_threshold(val, args.window, args.max_fpr)
     model.tau = select_tau(val["is_saboteur"], model.score(val), args.max_fpr)

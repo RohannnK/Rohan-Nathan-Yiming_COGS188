@@ -8,10 +8,13 @@ requests and saboteur id. Splitting therefore groups by ``episode_seed``, not by
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 from ..env.layouts import LAYOUTS, parse_layout
+from ..eval.logging import load_run
 from .features import window_table
 
 META = ["run_name", "condition", "layout", "saboteur_behaviour", "episode_seed"]
@@ -41,3 +44,20 @@ def split_by_seed(windows: pd.DataFrame, fractions=(0.6, 0.2, 0.2), seed: int = 
     for name, part in zip(("train", "val", "test"), np.split(np.arange(len(seeds)), cut)):
         names[part] = name
     return windows["episode_seed"].map(dict(zip(seeds, names)))
+
+
+def load_windows(data_dir: Path | str, prefix: str, window: int = 20, stride: int = 10, seeds=None) -> pd.DataFrame:
+    """build_windows over every run ``data/episodes/<prefix>__*`` (optionally only some episode seeds), cached as
+    ``data/windows/<prefix>_w<window>_s<stride>.parquet`` when all seeds are used (about a minute per window length)."""
+    cache = Path(data_dir) / "windows" / f"{prefix}_w{window}_s{stride}.parquet"
+    if seeds is None and cache.exists():
+        return pd.read_parquet(cache)
+    runs = sorted(d.name for d in (Path(data_dir) / "episodes").glob(f"{prefix}__*"))
+    eps = [load_run(data_dir, r) for r in runs]
+    if seeds is not None:
+        eps = [e[e["episode_seed"].isin(seeds)] for e in eps]
+    windows = pd.concat([build_windows(e, window, stride) for e in eps], ignore_index=True)
+    if seeds is None:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        windows.to_parquet(cache)
+    return windows

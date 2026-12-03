@@ -17,13 +17,20 @@ from .features import FEATURES
 
 
 class LogisticMonitorModel:
-    """Fitted pipeline plus tau; ``score`` returns P(saboteur) per window row."""
+    """Fitted pipeline plus tau; ``score`` returns P(saboteur) per window row.
 
-    def __init__(self, pipeline, tau: float = 0.5, features=FEATURES):
-        self.pipeline, self.tau, self.features = pipeline, tau, list(features)
+    ``gate`` (Week 9, Version 3): windows marked ``delivering`` (the robot carried a requested shelf throughout and did
+    not move it away from the goals) score 0, so honest robots queuing to deliver are never flagged on them.
+    """
+
+    def __init__(self, pipeline, tau: float = 0.5, features=FEATURES, gate: bool = False):
+        self.pipeline, self.tau, self.features, self.gate = pipeline, tau, list(features), gate
 
     def score(self, windows: pd.DataFrame) -> np.ndarray:
-        return self.pipeline.predict_proba(windows[self.features])[:, 1]
+        p = self.pipeline.predict_proba(windows[self.features])[:, 1]
+        if getattr(self, "gate", False):  # models saved before Week 9 have no gate attribute
+            p = np.where(windows["delivering"].to_numpy(bool), 0.0, p)
+        return p
 
     def coefficients(self) -> pd.Series:
         """Standardised coefficients: which behaviours push a window towards 'saboteur'."""

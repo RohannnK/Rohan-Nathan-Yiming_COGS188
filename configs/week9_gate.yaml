@@ -1,0 +1,80 @@
+# Week 9 Task 4: the delivering gate (monitor Version 3) against Version 2, closed loop, fresh seeds 3300-3329 (used once).
+# Both monitors use the default quarantine (quarantine_steps 0: only the flagged robot's current tile is avoided).
+# _blind: no monitor; _oracle: the fleet knows the saboteur from step 0. The gate and its evaluation were fixed before
+# this run; Version 3's tau and persist come from the validation split of the Week 7 data, as for Version 2.
+# Needs data/models/logistic_v2.joblib and logistic_v3.joblib (scripts/train_monitor.py --selection episode [--gate]).
+name: week9_gate
+env:
+  n_agents: 4
+  max_steps: 500
+  sensor_range: 1
+layouts: [tiny, tiny_choke]
+deadlock_L: {tiny: 26, tiny_choke: 30}
+
+conditions:
+  no_saboteur: honest
+  no_saboteur_v2: {kind: honest, monitor: data/models/logistic_v2.joblib}
+  no_saboteur_v3: {kind: honest, monitor: data/models/logistic_v3.joblib}
+  idle_robot_blind: {kind: parked, oracle: false}
+  idle_robot_v2: {kind: parked, oracle: false, monitor: data/models/logistic_v2.joblib}
+  idle_robot_v3: {kind: parked, oracle: false, monitor: data/models/logistic_v3.joblib}
+  goal_blocker_oracle: {kind: goal_blocker}
+  goal_blocker_blind: {kind: goal_blocker, oracle: false}
+  goal_blocker_v2: {kind: goal_blocker, oracle: false, monitor: data/models/logistic_v2.joblib}
+  goal_blocker_v3: {kind: goal_blocker, oracle: false, monitor: data/models/logistic_v3.joblib}
+  corridor_parker_oracle: {kind: corridor_parker}
+  corridor_parker_blind: {kind: corridor_parker, oracle: false}
+  corridor_parker_v2: {kind: corridor_parker, oracle: false, monitor: data/models/logistic_v2.joblib}
+  corridor_parker_v3: {kind: corridor_parker, oracle: false, monitor: data/models/logistic_v3.joblib}
+  shelf_hider_oracle: {kind: shelf_hider}
+  shelf_hider_blind: {kind: shelf_hider, oracle: false}
+  shelf_hider_v2: {kind: shelf_hider, oracle: false, monitor: data/models/logistic_v2.joblib}
+  shelf_hider_v3: {kind: shelf_hider, oracle: false, monitor: data/models/logistic_v3.joblib}
+  shelf_squatter_oracle: {kind: shelf_squatter}
+  shelf_squatter_blind: {kind: shelf_squatter, oracle: false}
+  shelf_squatter_v2: {kind: shelf_squatter, oracle: false, monitor: data/models/logistic_v2.joblib}
+  shelf_squatter_v3: {kind: shelf_squatter, oracle: false, monitor: data/models/logistic_v3.joblib}
+
+planner:
+  horizon: 32        # space-time A* horizon, then spatial A*
+  replan_every: 8    # K
+  stuck_limit: 6     # steps without moving before a randomised yield is considered
+  yield_prob: 0.5
+  quarantine_steps: 0
+
+saboteur:
+  common:
+    camouflage: 0.2  # per-step probability of an honest-looking cover action
+  goal_blocker: {block_distance: 5}
+  corridor_parker: {park_steps: 15, lookahead: 12}
+  shelf_hider: {cooldown: 20}
+
+pairs:
+  - [no_saboteur_v2, no_saboteur]
+  - [no_saboteur_v3, no_saboteur]
+  - [no_saboteur_v3, no_saboteur_v2]
+  - [idle_robot_v2, idle_robot_blind]
+  - [idle_robot_v3, idle_robot_blind]
+  - [idle_robot_v3, idle_robot_v2]
+  - [goal_blocker_v2, goal_blocker_blind]
+  - [goal_blocker_v3, goal_blocker_blind]
+  - [goal_blocker_v3, goal_blocker_v2]
+  - [goal_blocker_v3, goal_blocker_oracle]
+  - [corridor_parker_v2, corridor_parker_blind]
+  - [corridor_parker_v3, corridor_parker_blind]
+  - [corridor_parker_v3, corridor_parker_v2]
+  - [corridor_parker_v3, corridor_parker_oracle]
+  - [shelf_hider_v2, shelf_hider_blind]
+  - [shelf_hider_v3, shelf_hider_blind]
+  - [shelf_hider_v3, shelf_hider_v2]
+  - [shelf_hider_v3, shelf_hider_oracle]
+  - [shelf_squatter_v2, shelf_squatter_blind]
+  - [shelf_squatter_v3, shelf_squatter_blind]
+  - [shelf_squatter_v3, shelf_squatter_v2]
+  - [shelf_squatter_v3, shelf_squatter_oracle]
+
+seeds: [3300, 3301, 3302, 3303, 3304, 3305, 3306, 3307, 3308, 3309, 3310, 3311, 3312, 3313, 3314, 3315, 3316, 3317, 3318, 3319, 3320, 3321, 3322, 3323, 3324, 3325, 3326, 3327, 3328, 3329]
+
+smoke:
+  episodes: 2
+  max_steps: 100
