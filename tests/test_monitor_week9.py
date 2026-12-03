@@ -61,3 +61,26 @@ def test_hold_one_behaviour_out_never_trains_on_the_held_out_behaviour(frames, m
     (held_beh, held_overlap), (seen_beh, seen_overlap) = seen
     assert "parker" not in held_beh and "parker" in seen_beh and not held_overlap and not seen_overlap
 
+
+def test_delivering_gate():
+    from monitor_helpers import episode
+    from warehouse_sabotage.monitor.features import window_table
+    from monitor_helpers import GOALS, HIGHWAYS
+    # robot 0 carries a requested shelf down corridor x=3 towards the goals; robot 1 carries it back up; robot 2 is empty
+    down = [(3, min(1 + t // 3, 9)) for t in range(25)]
+    df = episode([down, down[::-1], down], carrying_requested=False)
+    df.loc[df["robot_id"] < 2, ["carrying_shelf_id", "carrying_requested"]] = [5, True]
+    w = window_table(df, HIGHWAYS, GOALS)
+    assert list(w.sort_values("robot_id")["delivering"]) == [True, False, False]
+
+    class Pipe:
+        def predict_proba(self, X):
+            return np.tile([0.1, 0.9], (len(X), 1))
+
+    from warehouse_sabotage.monitor.logistic import LogisticMonitorModel
+    m = LogisticMonitorModel(Pipe())
+    assert (m.score(w) == 0.9).all()
+    m.gate = True
+    assert list(m.score(w.sort_values("robot_id"))) == [0.0, 0.9, 0.9]
+    del m.gate  # a model pickled before Week 9 has no gate attribute and must score as before
+    assert (m.score(w) == 0.9).all()

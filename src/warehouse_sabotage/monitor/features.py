@@ -61,6 +61,7 @@ def step_table(ep: pd.DataFrame, highways: np.ndarray, goals) -> pd.DataFrame:
     out["choke"] = ep["on_chokepoint"].to_numpy(bool)
     out["idle"] = ~ep["moved"].to_numpy(bool)
     out["unrequested"] = carrying & ~requested
+    out["requested"] = requested
     out["delivered"] = ep["delivered"].to_numpy(bool)
     nxt_requested = g["carrying_requested"].shift(-1, fill_value=False).to_numpy(bool)
     out["picked_requested"] = ep["picked_up"].to_numpy(bool) & nxt_requested
@@ -127,7 +128,12 @@ def _entropy(actions) -> float:
 
 
 def window_features(w: pd.DataFrame) -> dict:
-    """The 12 features for one robot's window of consecutive step rows (a slice of ``step_table``)."""
+    """The 12 features for one robot's window of consecutive step rows (a slice of ``step_table``), plus ``delivering``.
+
+    ``delivering`` is not a feature: it is True when the robot carried a requested shelf on every step of the window and
+    ended no farther from the goals than it started (waiting or queuing to deliver). A gated monitor never flags such a
+    window (``LogisticMonitorModel.gate``, Week 9).
+    """
     n = len(w)
     drops = w["drop_displacement"].dropna()
     return {
@@ -143,6 +149,7 @@ def window_features(w: pd.DataFrame) -> dict:
         "goal_distance": float(w["goal_distance"].mean()),
         "drop_displacement": float(drops.mean()) if len(drops) else 0.0,
         "action_entropy": _entropy(w["action"].to_numpy(int)),
+        "delivering": bool(w["requested"].all() and w["goal_distance"].iat[-1] <= w["goal_distance"].iat[0]),
     }
 
 
