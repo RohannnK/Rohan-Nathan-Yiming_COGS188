@@ -1,4 +1,5 @@
-"""Week 8 tabular experiment: python scripts/run_tabular.py --config configs/week8_tabular.yaml [--smoke]"""
+"""Tabular experiments: python scripts/run_tabular.py --config configs/week8_tabular.yaml [--smoke]
+Week 9 learning-rate x epsilon grid: --config configs/week9_tabular.yaml (figures: alpha_grid)."""
 import argparse
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import yaml
 
 from warehouse_sabotage.rl.gridworld import AisleGridworld
 from warehouse_sabotage.rl.tabular import modal_paths, run_tabular_experiment, summarise_runs
-from warehouse_sabotage.viz.plots import plot_learning_curves, plot_paths
+from warehouse_sabotage.viz.plots import plot_alpha_grid, plot_learning_curves, plot_paths
 
 p = argparse.ArgumentParser()
 p.add_argument("--config", default="configs/week8_tabular.yaml")
@@ -21,10 +22,18 @@ out.mkdir(parents=True, exist_ok=True)
 summary.to_csv(out / f"{cfg['name']}.csv", index=False)
 vi.to_csv(out / f"{cfg['name']}_value_iteration.csv", index=False)
 print(vi.round(2).to_string(index=False))
-cols = ["bump_prob", "method", "schedule", "gamma", "aisle_share", "train_return_last100_mean",
+cols = ["bump_prob", "method", "schedule", "gamma", "alpha", "aisle_share", "optimal_share", "train_return_last100_mean",
         "collisions_last100_mean", "deadlock_rate_last100_mean", "collisions_total_mean", "greedy_value_mean", "v_star_start"]
 print(summary[cols].round(3).to_string(index=False))
-if not args.smoke:
+if not args.smoke and cfg.get("figures") == "alpha_grid":
+    media = Path("docs/media")
+    plot_alpha_grid(summary, "optimal_share", "share of seeds optimal",
+                    media / f"{cfg['name']}_optimal.png", ylim=(-0.05, 1.05))
+    plot_alpha_grid(summary, "collisions_total_mean", "collisions over training (±1 std)", media / f"{cfg['name']}_collisions.png",
+                    logy=True)
+    plot_alpha_grid(summary, "settle_episode_mean", "settling episode (±1 std)",
+                    media / f"{cfg['name']}_settle.png", ylim=(0, cfg["episodes"]))
+elif not args.smoke:
     media, g = Path("docs/media"), cfg["report_gamma"]
     plot_learning_curves(curves, "return", "return per episode (20-episode mean)", media / "week8_returns.png", g,
                          ylim={s: (-60, -5) for s in cfg["schedules"]})

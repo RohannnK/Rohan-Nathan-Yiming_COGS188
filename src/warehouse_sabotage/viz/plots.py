@@ -84,3 +84,40 @@ def plot_paths(layout: tuple[str, ...], paths: dict[str, list[tuple[int, int]]],
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
+
+
+def plot_alpha_grid(summary: pd.DataFrame, metric: str, ylabel: str, path: str | Path, logy: bool = False,
+                    ylim: tuple[float, float] | None = None) -> None:
+    """Week 9 learning-rate grid: small multiples (rows: bump_prob, columns: epsilon schedule) of a per-cell mean
+    from ``summarise_runs`` against alpha, one line per method; a ``<metric>_std`` column, if present, is a band."""
+    bumps, scheds = sorted(summary["bump_prob"].unique()), list(dict.fromkeys(summary["schedule"]))
+    fig, axes = plt.subplots(len(bumps), len(scheds), figsize=(2.9 * len(scheds), 2.6 * len(bumps)),
+                             sharex=True, sharey=True, squeeze=False)
+    for i, bump in enumerate(bumps):
+        for j, sched in enumerate(scheds):
+            ax = axes[i, j]
+            _style(ax)
+            for method, colour in SERIES.items():
+                c = summary[(summary["bump_prob"] == bump) & (summary["schedule"] == sched)
+                            & (summary["method"] == method)].sort_values("alpha")
+                y = c[metric]
+                if f"{metric.removesuffix('_mean')}_std" in c and metric.endswith("_mean"):
+                    sd = c[f"{metric.removesuffix('_mean')}_std"]
+                    ax.fill_between(c["alpha"], y - sd, y + sd, color=colour, alpha=0.15, linewidth=0)
+                ax.plot(c["alpha"], y, color=colour, linewidth=2, marker="o", markersize=4, label=LABELS[method])
+            ax.set_xscale("log")
+            ax.set_xticks(sorted(summary["alpha"].unique()), [f"{a:g}" for a in sorted(summary["alpha"].unique())])
+            ax.minorticks_off()
+            if logy:
+                ax.set_yscale("log")
+            if ylim:
+                ax.set_ylim(*ylim)
+            ax.set_title(f"bump p = {bump}, {sched.replace('_', ' ')}", fontsize=9, color=INK)
+            if i == len(bumps) - 1:
+                ax.set_xlabel("learning rate alpha", fontsize=8, color=MUTED)
+            if j == 0:
+                ax.set_ylabel(ylabel, fontsize=8, color=MUTED)
+    axes[0, -1].legend(frameon=False, fontsize=8, loc="best")
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)

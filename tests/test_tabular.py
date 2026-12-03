@@ -55,3 +55,16 @@ def test_cliff_walking_result_q_learning_aisle_sarsa_detour():
     q_s, _ = train(env, "sarsa", 300, 0.5, 1.0, sched, np.random.default_rng(0))
     assert env.route(q_q.argmax(axis=1)) == "aisle"
     assert env.route(q_s.argmax(axis=1)) == "detour"
+
+
+def test_settle_episode_and_alpha_grid():
+    import pandas as pd
+    from warehouse_sabotage.rl.tabular import run_tabular_experiment, settle_episode, summarise_runs
+    assert settle_episode(pd.Series(["none", "detour", "aisle", "detour", "detour"])) == 3
+    assert settle_episode(pd.Series(["aisle"] * 4)) == 0
+    cfg = {"bump_probs": [0.0], "gammas": [0.99], "alphas": [0.1, 0.5], "episodes": 300, "seeds": [0, 1],
+           "schedules": {"c": {"kind": "constant", "eps": 0.1}}, "track_route": True}
+    _, runs, _, _ = run_tabular_experiment(cfg)
+    summary = summarise_runs(runs)
+    assert len(runs) == 8 and len(summary) == 4 and set(summary["alpha"]) == {0.1, 0.5}
+    assert (runs["settle_episode"].between(0, 300)).all() and (runs["settle_env_steps"] <= runs["env_steps"]).all()
