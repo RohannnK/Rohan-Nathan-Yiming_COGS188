@@ -121,3 +121,37 @@ def plot_alpha_grid(summary: pd.DataFrame, metric: str, ylabel: str, path: str |
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
+
+
+FLEETS = {"blind": ("#257de0", "blind fleet"), "monitor": ("#f47230", "monitor (V3)"),
+          "oracle": ("#00b894", "oracle fleet")}  # categorical slots 1-3
+
+
+def plot_retained(summary: pd.DataFrame, path: str | Path,
+                  behaviours=("goal_blocker", "corridor_parker", "shelf_hider", "shelf_squatter")) -> None:
+    """Week 9 full evaluation: throughput retained R = D / D(no saboteur) per behaviour, one panel per layout, bars
+    for the blind, monitored and oracle fleets (error bar: std of D over episodes, divided by the no-saboteur mean),
+    and the idle-robot control (blind) as a dashed line."""
+    layouts = list(dict.fromkeys(summary["layout"]))
+    fig, axes = plt.subplots(1, len(layouts), figsize=(4.2 * len(layouts), 3.2), sharey=True, squeeze=False)
+    for ax, layout in zip(axes[0], layouts):
+        _style(ax)
+        s = summary[summary["layout"] == layout].set_index("condition")
+        base = s.loc["no_saboteur", "deliveries_mean"]
+        width = 0.26
+        for k, (fleet, (colour, label)) in enumerate(FLEETS.items()):
+            rows = s.loc[[f"{b}_{fleet}" for b in behaviours]]
+            x = [i + (k - 1) * width for i in range(len(behaviours))]
+            ax.bar(x, rows["ratio_to_no_saboteur"], width * 0.92, color=colour, label=label,
+                   yerr=rows["deliveries_std"] / base, error_kw={"ecolor": MUTED, "elinewidth": 1, "capsize": 0})
+        ax.axhline(s.loc["idle_robot_blind", "ratio_to_no_saboteur"], color=INK, linestyle="--", linewidth=1,
+                   label="idle-robot control")
+        ax.set_xticks(range(len(behaviours)), [b.replace("_", "\n") for b in behaviours])
+        ax.set_ylim(0, 1)
+        ax.set_title(layout, fontsize=9, color=INK)
+    axes[0, 0].set_ylabel("throughput retained R", fontsize=8, color=MUTED)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=8, loc="lower center", ncol=len(labels))
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
