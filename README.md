@@ -38,7 +38,7 @@ If `requirements.txt` changes later, update with `conda env update -f environmen
 python scripts/run_baseline.py --smoke        # 2 episodes per condition, 100 steps (under 10 s)
 python scripts/run_baseline.py                # full run: 30 episodes x 7 conditions x 2 layouts (about 2 min)
 python scripts/compare_planners.py            # BFS vs UCS vs greedy vs A*
-python scripts/make_gif.py --conditions no_saboteur goal_blocker --layout tiny_choke   # needs a display
+python scripts/make_gif.py --conditions no_saboteur goal_blocker --layout tiny_choke   # add --side-by-side for one GIF; no window opens
 ```
 
 Episode logs go to `data/episodes/` (parquet, gitignored), per-run episode metrics to `results/<run_name>/episodes.csv`, and condition summaries to `results/summary/`. Results and observations: `docs/week6_results.md`.
