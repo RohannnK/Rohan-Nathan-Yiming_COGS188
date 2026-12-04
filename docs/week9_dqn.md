@@ -17,9 +17,10 @@ monitor, on 20+ held-out episodes. Feature ablation and local search (Nathan) an
   A* +3.70 deliveries [2.90, 4.53], DQN +1.40 [0.97, 1.81]. About 80% of the DQN fleet gain goes to the A* teammates
   (+5.61 [4.98, 6.24]); the DQN learner itself gains +1.40. The saboteur was flagged in 180 of 180 monitored episodes;
   A* teammates were never flagged (0 of 360 robot-episodes); the DQN learner was flagged in 2 of 150.
-- **Not claimed:** that gamma_low beats the baseline at 1M steps (no 1M baseline was run), that longer training
-  caused the improvement over Week 8, or that the monitor helps in other layouts or against other saboteur behaviours.
-  See Limitations.
+- **1M baseline control (added later).** The same 1M-step training with gamma 0.99 delivers 5.13 per episode, against
+  10.02 for gamma_low; gamma_low is higher for all five training seeds. Longer training alone changed little against
+  Week 8. See "Control: 1M-step baseline".
+- **Not claimed:** that the monitor helps in other layouts or against other saboteur behaviours. See Limitations.
 
 ## Implementation
 
@@ -146,6 +147,51 @@ Detection and false flags (monitored scenario):
   persistence rule.
 - `quarantine_tiles_max` was 0 in every episode.
 
+## Control: 1M-step baseline (gamma 0.99)
+
+Added after the gamma_low evaluation (Rohan, `exp/week9-dqn-baseline`). `configs/week9_dqn_long.yaml` is the Week 8
+baseline trained exactly like gamma_low: 1M steps, the same five training seeds 8100-8104, the same validation seeds,
+and the same held-out evaluation (`configs/week9_eval.yaml`, seeds 10000-10029, V2 monitor). The only difference is
+gamma 0.99 instead of 0.95. The A* rows of the two evaluations are identical in every scenario, as they must be. Files:
+`results/summary/week9_dqn_baseline_{eval,train}/`, `week9_dqn_baseline_{training,levels,paired,detection}.csv`.
+
+![baseline learning curves](media/week9_dqn_baseline_curves.png)
+
+| seed | seconds | train last-100 learner deliveries | validation eval, final | last 10 evals mean (sd) |
+|---|---:|---:|---:|---:|
+| 8100 | 1645 | 6.88 | 5.0 | 5.66 (1.38) |
+| 8101 | 1605 | 7.23 | 6.2 | 4.82 (1.50) |
+| 8102 | 1512 | 4.50 | 5.4 | 4.84 (1.51) |
+| 8103 | 1507 | 6.72 | 8.8 | 6.74 (1.57) |
+| 8104 | 1615 | 4.03 | 2.6 | 2.88 (0.85) |
+
+Seconds are not comparable with gamma_low (different machine; seed 8100 shared the CPU with GIF rendering). Seed 8104
+reaches about 6 deliveries and falls back to about 2.6 after 0.85M steps.
+
+Held-out learner deliveries per episode (mean of the five checkpoints, sd across checkpoints):
+
+| scenario | A* | DQN gamma 0.99 | DQN gamma 0.95 |
+|---|---:|---:|---:|
+| no saboteur | 16.27 | 5.13 (1.54) | 10.02 (1.51) |
+| saboteur, blind | 9.43 | 2.55 (0.81) | 5.75 (1.37) |
+| saboteur, monitored | 13.13 | 3.24 (0.90) | 7.15 (1.59) |
+
+- **gamma 0.95 is better.** With no saboteur, gamma_low beats the baseline for every training seed: +4.93, +1.17,
+  +6.80, +5.30, +6.23 (8100-8104), mean +4.89. The baseline checkpoints reach 17-41% of the A* robot, gamma_low 48-69%.
+  Five seeds are too few for a formal test (a sign test on 5 of 5 gives p = 0.0625), but the gap is about three times
+  the spread across checkpoints.
+- **Longer training alone did little.** The baseline's last-100 training deliveries at 1M steps (4.0-7.2, mean 5.9) are
+  close to Week 8's 300k run (4.8 +- 2.3, different seeds). Most of the gain over Week 8 comes with gamma 0.95, not with
+  the extra steps. The epsilon schedule scales with total steps, so this is not a clean training-length experiment.
+- **Monitor effect.** Monitored minus blind, per evaluation seed (bootstrap as above): learner +0.69 [0.46, 0.92],
+  teammates +5.07 [4.51, 5.62], fleet +5.75 [5.06, 6.45]. The fleet gain holds with a weaker learner; the learner's
+  own gain is half that of gamma_low (+1.40).
+- **More false flags on a weaker learner.** The monitor flagged the baseline learner in 35 of 150 monitored episodes (7,
+  3, 6, 9 and 10 per checkpoint), against 2 of 150 for gamma_low; A* teammates 3 of 300 robot-episodes. The saboteur was
+  flagged in all 150. A plausible reason is that a weaker policy spends more time idle or wandering, which the V2
+  monitor reads as a non-working robot; this was not tested. The flags change nothing for the fleet here, because the
+  learner is already an obstacle for the A* robots.
+
 ## What the evidence supports
 
 - With a saboteur present (goal_blocker, `tiny`), turning the online monitor on raises honest deliveries compared with
@@ -163,9 +209,9 @@ Detection and false flags (monitored scenario):
 - The size of the monitor's effect depends on the blind baseline, which ignores the saboteur completely. No oracle
   upper bound was run. There is no monitored no-saboteur run, so the cost of the monitor when no saboteur exists is
   not measured.
-- No 1M-step baseline (gamma 0.99) was trained, and the pilot used 2 seeds, so gamma_low is not shown to beat the
-  baseline, and the gain over Week 8 cannot be attributed to gamma or to training length. The epsilon schedule scales
-  with total steps, so a 1M run is not a continuation of a 300k run. Validation curves fluctuate (sd about 1.2).
+- The 1M-step baseline control was added later (section above): gamma_low beats it for all five training seeds, but
+  five seeds give no formal significance. The epsilon schedule scales with total steps, so a 1M run is not a
+  continuation of a 300k run. Validation curves fluctuate (sd about 1.2).
 - The A* robot in the learner slot takes part in cooperative reservations; the DQN does not, and the A* teammates treat
   it as an obstacle. Fleet differences between A* and DQN cannot be attributed to the learning algorithm alone.
 - The DQN was trained with no saboteur and is not monitor-aware. 30 evaluation seeds support the main effects; they
@@ -210,6 +256,7 @@ local machine; a PR does not carry model weights. Re-running the training comman
 configs). The three tests in `tests/test_week9_artifacts.py` check the monitor file's contents and are skipped when it
 is absent, so a fresh clone is expected to report 3 skipped (not yet confirmed on a clean clone).
 
-`configs/week9_dqn_long.yaml` (baseline gamma 0.99, 1M steps, same seeds) was prepared but **not run**; it is the config
-for the 1M baseline control listed under limitations. `train_dqn.py` refuses to overwrite an existing Week 9 checkpoint
+The 1M baseline control: `caffeinate -i bash scripts/run_week9_long.sh configs/week9_dqn_long.yaml`, then
+`python scripts/eval_week9_dqn.py --checkpoints results/week9_dqn_long --out results/week9_eval_baseline` and
+`python scripts/analyze_week9_eval.py --eval results/week9_eval_baseline --train results/week9_dqn_long --tag week9_dqn_baseline`. `train_dqn.py` refuses to overwrite an existing Week 9 checkpoint
 or curves file; Week 8 configs keep their original behaviour.

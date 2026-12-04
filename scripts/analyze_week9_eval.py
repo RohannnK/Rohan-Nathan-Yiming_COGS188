@@ -107,7 +107,7 @@ try:
                 label=f"seed {int(c['seed'].iloc[0])}")
     ax.set_xlabel("training steps (millions)")
     ax.set_ylabel("learner deliveries (validation, 5-eval moving mean)")
-    ax.set_title("gamma_low, 1M steps x 5 seeds (validation seeds 9100-9104)")
+    ax.set_title(f"{args.tag}, 1M steps x 5 seeds (validation seeds 9100-9104)")
     ax.legend(fontsize=7)
     fig.tight_layout()
     Path("docs/media").mkdir(parents=True, exist_ok=True)
