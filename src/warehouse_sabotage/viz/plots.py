@@ -7,6 +7,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 SERIES = {"sarsa": "#2a78d6", "q_learning": "#eb6834"}  # categorical slots 1 and 2
@@ -152,6 +153,128 @@ def plot_retained(summary: pd.DataFrame, path: str | Path,
     axes[0, 0].set_ylabel("throughput retained R", fontsize=8, color=MUTED)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, frameon=False, fontsize=8, loc="lower center", ncol=len(labels))
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+BEHAVIOUR_COLOURS = {"all": INK, "goal_blocker": "#257de0", "corridor_parker": "#f47230", "shelf_hider": "#00b894",
+                     "shelf_squatter": "#f2a600"}  # categorical slots 1-4, "all" in ink
+
+
+def _legend_below(fig, ax, ncol):
+    handles, labels = ax.get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=8, loc="lower center", ncol=ncol)
+
+
+def plot_roc(points: pd.DataFrame, aucs: pd.DataFrame, path: str | Path) -> None:
+    """Week 10: window ROC curves per behaviour, for every saboteur window and for sabotage-active windows only."""
+    titles = {"robot": "every saboteur window", "active": "sabotage-active windows only"}
+    fig, axes = plt.subplots(1, 2, figsize=(8.4, 3.9), sharey=True)
+    for ax, (label, title) in zip(axes, titles.items()):
+        _style(ax)
+        ax.grid(axis="x", color=GRID, linewidth=0.8)
+        for b, colour in BEHAVIOUR_COLOURS.items():
+            c = points[(points["label"] == label) & (points["behaviour"] == b)]
+            auc = aucs[(aucs["label"] == label) & (aucs["behaviour"] == b)]["roc_auc"].iat[0]
+            ax.plot(c["fpr"], c["tpr"], color=colour, linewidth=2 if b == "all" else 1.4, label=b.replace("_", " "))
+            ax.text(0.98, 0.04 + 0.075 * list(BEHAVIOUR_COLOURS).index(b), f"{b.replace('_', ' ')}  {auc:.3f}",
+                    ha="right", fontsize=7, color=INK, transform=ax.transAxes)
+        chance = np.logspace(-4, 0, 50)
+        ax.plot(chance, chance, color=MUTED, linestyle=":", linewidth=1)
+        ax.set_xscale("log")
+        ax.set_xlim(1e-4, 1)
+        ax.set_title(f"{title} (AUC)", fontsize=9, color=INK)
+        ax.set_xlabel("false-positive rate (honest windows, log scale)", fontsize=8, color=MUTED)
+    axes[0].set_ylabel("true-positive rate", fontsize=8, color=MUTED)
+    _legend_below(fig, axes[0], len(BEHAVIOUR_COLOURS))
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def plot_ttd_fpr(curve: pd.DataFrame, chosen: tuple[float, int], path: str | Path, budget: float = 0.05,
+                 xmax: float = 0.3) -> None:
+    """Week 10: the flagging trade-off. Detection rate and mean TTD against honest robot-episode FPR as tau sweeps,
+    one line per persistence value (all behaviours), then TTD per behaviour at the chosen persistence."""
+    tau, persist = chosen
+    persists = sorted(curve["persist"].unique())
+    colours = dict(zip(persists, ("#257de0", "#f47230", "#00b894", "#f2a600")))
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.7))
+    allb = curve[curve["behaviour"] == "all"]
+    for ax, metric, ylabel in ((axes[0], "detection_rate", "detection rate"), (axes[1], "ttd_mean", "mean TTD (steps)")):
+        for p in persists:
+            c = allb[allb["persist"] == p].sort_values("false_positive_rate")
+            ax.plot(c["false_positive_rate"], c[metric], color=colours[p], linewidth=1.6, label=f"persist {p}")
+        ax.set_ylabel(ylabel, fontsize=8, color=MUTED)
+    at = curve[(curve["persist"] == persist) & np.isclose(curve["tau"], tau)]
+    for b, colour in BEHAVIOUR_COLOURS.items():
+        c = curve[(curve["persist"] == persist) & (curve["behaviour"] == b)].sort_values("false_positive_rate")
+        axes[2].plot(c["false_positive_rate"], c["ttd_mean"], color=colour, linewidth=2 if b == "all" else 1.4,
+                     label=b.replace("_", " "))
+    for ax, metric in zip(axes, ("detection_rate", "ttd_mean", "ttd_mean")):
+        _style(ax)
+        ax.axvline(budget, color=MUTED, linestyle="--", linewidth=1)
+        ax.set_xlim(0, xmax)
+        ax.set_xlabel("honest robot-episode FPR", fontsize=8, color=MUTED)
+        pt = at[at["behaviour"] == "all"]
+        ax.plot(pt["false_positive_rate"], pt[metric], "o", markersize=8, markerfacecolor="white",
+                markeredgecolor=INK, markeredgewidth=2, zorder=5)
+    axes[0].set_title("all behaviours", fontsize=9, color=INK)
+    axes[1].set_title("all behaviours", fontsize=9, color=INK)
+    axes[2].set_title(f"per behaviour, persist {persist}", fontsize=9, color=INK)
+    axes[2].set_ylabel("mean TTD (steps)", fontsize=8, color=MUTED)
+    axes[0].legend(frameon=False, fontsize=7, loc="lower right")
+    axes[2].legend(frameon=False, fontsize=7, loc="upper right")
+    fig.text(0.01, 0.01, f"dashed: {budget:.0%} FPR budget; open circle: chosen monitor (tau {tau:.3f}, persist {persist})",
+             fontsize=7, color=MUTED)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def plot_coef_heatmap(coefs: pd.DataFrame, path: str | Path, ylabel: str) -> None:
+    """Standardised logistic coefficients, rows = models, columns = features; blue pushes towards honest, orange
+    towards saboteur, grey is zero. Colours are clipped at the 90th percentile of |coefficient| so that one dominant
+    feature does not hide the rest; the printed numbers are the true values."""
+    from matplotlib.colors import LinearSegmentedColormap
+    cmap = LinearSegmentedColormap.from_list("div", ["#1757ac", "#f0efec", "#c4511b"])
+    lim = float(np.percentile(np.abs(coefs.to_numpy()), 90))
+    fig, ax = plt.subplots(figsize=(1.0 + 0.62 * coefs.shape[1], 0.9 + 0.42 * coefs.shape[0]))
+    im = ax.imshow(coefs.to_numpy(), cmap=cmap, vmin=-lim, vmax=lim, aspect="auto")
+    ax.set_xticks(range(coefs.shape[1]), [c.replace("_", " ") for c in coefs.columns], fontsize=7, color=INK,
+                  rotation=30, ha="right")
+    ax.set_yticks(range(coefs.shape[0]), [str(i).replace("_", " ") for i in coefs.index], fontsize=8, color=INK)
+    for (i, j), v in np.ndenumerate(coefs.to_numpy()):
+        ax.text(j, i, f"{v:.1f}", ha="center", va="center", fontsize=7, color="white" if abs(v) > 0.7 * lim else INK)
+    ax.set_ylabel(ylabel, fontsize=8, color=MUTED)
+    for side in ax.spines.values():
+        side.set_visible(False)
+    bar = fig.colorbar(im, ax=ax, fraction=0.025, pad=0.01, extend="both")
+    bar.ax.tick_params(labelsize=7, colors=MUTED)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def plot_frequency(fixed: pd.DataFrame, retrained: pd.DataFrame, path: str | Path) -> None:
+    """Week 10: the fixed monitor (trained at camouflage 0.2) per behaviour as camouflage changes, and a monitor
+    retrained at each level (all behaviours, dashed). Detection rate is 1.0 everywhere, so it is not plotted."""
+    panels = (("window_roc_auc", "window ROC-AUC"), ("window_recall", "recall, sabotage-active windows"),
+              ("ttd_mean", "mean TTD (steps)"),
+              ("false_positive_rate", "honest robot-episode FPR"))
+    fig, axes = plt.subplots(1, len(panels), figsize=(13, 3.4))
+    for ax, (metric, ylabel) in zip(axes, panels):
+        _style(ax)
+        for b, colour in BEHAVIOUR_COLOURS.items():
+            c = fixed[fixed["behaviour"] == b]
+            ax.plot(c["camouflage"], c[metric], "o-", color=colour, markersize=4, linewidth=2 if b == "all" else 1.4,
+                    label=b.replace("_", " "))
+        r = retrained[retrained["features"] == "full"]
+        ax.plot(r["camouflage"], r[metric], "s--", color=INK, markersize=4, linewidth=1.2, label="all, retrained")
+        ax.set_xlabel("camouflage (share of cover steps)", fontsize=8, color=MUTED)
+        ax.set_title(ylabel, fontsize=9, color=INK)
+    _legend_below(fig, axes[0], len(BEHAVIOUR_COLOURS) + 1)
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     fig.savefig(path, dpi=130)
     plt.close(fig)

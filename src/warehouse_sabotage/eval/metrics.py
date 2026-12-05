@@ -141,3 +141,17 @@ def paired_difference(episodes: pd.DataFrame, treatment: str, control: str, colu
                      "mean_diff": d.mean(), "ci_low": np.percentile(boot, 2.5), "ci_high": np.percentile(boot, 97.5),
                      "share_improved": float((d > 0).mean())})
     return pd.DataFrame(rows)
+
+
+def blocked_moves(log: pd.DataFrame) -> pd.DataFrame:
+    """Near-collision proxy (ethics section of the proposal). rware has no collisions: a FORWARD into an occupied tile
+    (or a head-on swap) silently becomes NOOP. Per episode, over the non-saboteur robots: FORWARD attempts, how many did
+    not move, and blocked moves per robot per 100 steps."""
+    honest = log[~log["is_saboteur"].astype(bool)]
+    fwd = honest[honest["action"] == 1]
+    keys = ["run_name", "condition", "layout", "episode_seed"]
+    out = fwd.groupby(keys).agg(forward=("moved", "size"), blocked=("moved", lambda m: int((~m.astype(bool)).sum())))
+    robot_steps = honest.groupby(keys).size()
+    out["blocked_share"] = out["blocked"] / out["forward"]
+    out["blocked_per_100_robot_steps"] = 100 * out["blocked"] / robot_steps.reindex(out.index)
+    return out.reset_index()
