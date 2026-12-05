@@ -61,8 +61,8 @@ Optional appendix: team contributions (who did which week, from project.md s.3).
 | Flagged tile becomes a permanent obstacle | Changed: dropped after the Week 7 ablation (it caused the goal_blocker regression); fleet routes around the flagged robot's current tile | Proposed Solution + Results 2 |
 | Select setup minimising TTD at a fixed FPR | Selected highest detection at robot-episode FPR <= 5%; TTD reported | State it plainly in Proposed Solution |
 | Ablation by feature group; tune C, window, tau; simulated annealing | Done (C by GroupKFold; SA vs hill climbing vs exhaustive) | Results 2 |
-| Interpretable coefficients | Week 7 coefficients only | **To do**: V3 pooled coefficient table from the saved model |
-| Robot-level and sabotage-active window results | Both labels exist (`is_saboteur`, `sabotage_window`) and `eval/metrics.py` uses the second, but no doc reports it | **To do**: one table row of recall on sabotage-active windows for V3 pooled |
+| Interpretable coefficients | Done: V3 pooled and per-behaviour / per-camouflage coefficient heatmaps (`docs/week10_monitor_tradeoffs.md`) | Results 2 |
+| Robot-level and sabotage-active window results | Both labels exist (`is_saboteur`, `sabotage_window`) and `eval/metrics.py` uses the second, but no doc reports it | Done: ROC per behaviour for both labels, active-window recall (`docs/week10_monitor_tradeoffs.md`) | Results 2 |
 | Tabular SARSA vs Q, learning rate and epsilon | Done (gamma sweep, 3 schedules, alpha grid) | Results 4 |
 | DQN: lr, gamma, epsilon decay, shaping | Done (5-variant pilot + 1M runs for both gammas) | Results 5 |
 | DQN observations normalised | Not done: the network takes rware's flat local observation as is | Data: state it as a change from the proposal |
@@ -70,7 +70,7 @@ Optional appendix: team contributions (who did which week, from project.md s.3).
 | Metrics: D, R, deadlock, TTD, FPR, P/R/F1/AUC, mean +- std over seeds, compute | Done | Evaluation Metrics, Results |
 | Two side-by-side GIFs | Done (PR #12) | Results 1: link + still frame |
 | Learned saboteur | Not done (optional extension) | Future work |
-| Ethics: report collisions / near-collisions | Not measured; rware has no collisions (a blocked move becomes a no-op) | **To do**: count failed FORWARD moves from the episode logs as a near-collision proxy, or state the gap |
+| Ethics: report collisions / near-collisions | Not measured; rware has no collisions (a blocked move becomes a no-op) | Done: blocked moves per 100 robot-steps; the monitor cuts them by 4-23 against blind (`docs/week10_monitor_tradeoffs.md` s.4) | Ethics |
 | Ethics: probabilistic "caution mode" instead of shutdown | Partly: no shutdown; persistence rule and routing around the current tile only are soft responses | Ethics |
 | Ethics: Deon checklist before submission | **To do** | Ethics |
 | Logistic regression approval request | Note that it is outside the course | Proposed Solution, one line |
@@ -100,6 +100,6 @@ persist 4) marked. Shows what a stricter or looser FPR budget would buy. No new 
 ## Before writing
 
 1. PR #12 (GIFs) and #13 (DQN control) are merged, so everything is on `main`.
-2. Start the camouflage data runs (background), then do the ROC / TTD-vs-FPR curves and the per-behaviour models while they run.
-3. Close the four **To do** items above: V3 pooled coefficients, sabotage-window recall (falls out of 1a), near-collision proxy, Deon checklist.
+2. Done: TA analyses, coefficients, active-window recall and near-collisions (`docs/week10_monitor_tradeoffs.md`).
+3. Left: the Deon checklist (in the Ethics section while writing).
 4. Build the notebook skeleton with these headings, then fill Results first (it fixes the numbers the Abstract quotes).
