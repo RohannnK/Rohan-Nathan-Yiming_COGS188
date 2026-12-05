@@ -37,9 +37,9 @@ costs nothing when no saboteur is present (no_saboteur and no_saboteur_monitor d
 | Problem Statement | Proposal text with the final definitions: N = 4, H = 500, detection with alpha = 5% robot-episode FPR, mitigation by D; quantifiable / measurable / replicable | proposal, project.md s.8 | ~250 words |
 | Data | Dataset 1: 720 episodes, 138,240 windows, 12 features, 36/12/12 seed split, label and leakage checks; small-map data (seeds 2000-2059); closed-loop seeds never trained on. Dataset 2: DQN transitions (1M steps x 5 seeds), tabular episodes. Table of the 12 features | week7_results.md, week9_eval.md, `monitor/features.py` | ~400 words + 1 table |
 | Proposed Solution | Env and reward wrapper; layouts (tiny, tiny_choke, small) with chokepoints; benchmark A* over (x, y, facing) + cooperative reservation table; 4 scripted behaviours with camouflage; monitor pipeline (windows, logistic, episode-level selection, persistence, gate) and the reroute rule; threshold-rule baseline; gridworld MDP + VI + SARSA/Q; Double/Dueling DQN. **State changes from the proposal**: quarantine dropped (PR #8), gate added, pooled monitor | project.md s.9, week docs | ~700 words + layout figure |
-| Evaluation Metrics | D, R, deadlock rate with L per layout; TTD, detection rate, robot-episode FPR, window P/R/F1/ROC-AUC; tabular collision/deadlock and V* gap; DQN return; compute (ms per step, training time). Formulas from the proposal. Paired bootstrap for closed-loop differences | project.md s.8 | ~300 words |
+| Evaluation Metrics | D, R, deadlock rate with L per layout; TTD, detection rate, robot-episode FPR, window P/R/F1/ROC-AUC; tabular collision/deadlock and V* gap; DQN return; compute (ms per step, training time). Formulas from the proposal. Paired bootstrap for closed-loop differences. **TA:** ROC curve and TTD-vs-FPR trade-off curve (defined here, plotted in Results 2) | project.md s.8 | ~300 words |
 | Results 1 (main) | Full evaluation table (12 cells, blind / monitor / oracle + controls) and `week9_full_eval_retained.png`; paired differences with CIs; detection/TTD/FPR table; side-by-side GIFs (link + one still frame) | week9_full_eval*.csv, docs/media | longest section |
-| Results 2 | Monitor development: V1 vs V2 vs V3 table; feature ablation; SA vs hill climbing vs exhaustive; quarantine ablation in one paragraph; logistic coefficients (V3 pooled) | week7_results.md, week9_monitor.md, week7_quarantine.md | ~2 tables, 1 figure |
+| Results 2 | Monitor development: V1 vs V2 vs V3 table; feature ablation; SA vs hill climbing vs exhaustive; quarantine ablation in one paragraph; logistic coefficients (V3 pooled); **TA:** ROC curves and TTD-vs-FPR curves with the chosen operating point; sensitivity to sabotage frequency and type (plan below) | week7_results.md, week9_monitor.md, week7_quarantine.md, new analysis | ~3 tables, 3 figures |
 | Results 3 | Cost of sabotage vs idle control; held-out behaviours; layout transfer table | week6_results.md, week9_monitor.md, week9_eval.md | 1-2 tables |
 | Results 4 | Tabular: learned paths, collisions, alpha x epsilon figures, VI reference, settle episodes | week8_tabular.md, week9_eval.md, docs/media/week9_tabular_*.png | 2 figures |
 | Results 5 | DQN: pilot screen, 1M curves (both gammas), held-out table vs A*, monitor effect with a DQN robot | week8_dqn.md, week9_dqn.md | 1 figure, 1 table |
@@ -75,8 +75,31 @@ Optional appendix: team contributions (who did which week, from project.md s.3).
 | Ethics: Deon checklist before submission | **To do** | Ethics |
 | Logistic regression approval request | Note that it is outside the course | Proposed Solution, one line |
 
+## TA suggestions (added)
+
+**1. ROC and TTD-vs-FPR curves (trade-offs).** Offline, V3 pooled monitor, test split of the tiny + small monitor data
+(the split it was never tuned on). (a) Window ROC curves, one per behaviour, for both labels: robot-level
+(`is_saboteur`) and sabotage-active windows (`sabotage_window`). (b) Sweep tau for persist 1, 2, 4, 6: x = honest
+robot-episode FPR, y = mean TTD (and detection rate), with the 5% budget line and the chosen point (tau 0.728,
+persist 4) marked. Shows what a stricter or looser FPR budget would buy. No new simulation.
+
+**2. Sabotage frequency and type vs the classifier and feature selection.**
+- *Frequency.* The shared knob is `camouflage`, the per-step probability that the saboteur acts like an honest robot
+  (0.2 so far). New monitor data at camouflage 0, 0.5 and 0.8 (the Week 7 design: blind fleet, 4 behaviours + no
+  saboteur + idle robot, tiny / tiny_choke / small, seeds 2000-2059 so the seed split is identical); one config per
+  level, no code change. Two questions: (i) *robustness*: the fixed V3 pooled monitor tested at each level (window AUC,
+  detection, TTD, FPR); (ii) *selection*: retrain at each level and compare coefficients and the feature-group ablation.
+  Expected: rarer sabotage gives later detection and lower window recall; whether the important features change is the
+  open question. Cost: ~2,000 new episodes, about 2 hours in the background.
+- *Type.* Already have per-behaviour detection and hold-one-behaviour-out (Week 9). Add: one model per behaviour
+  (that behaviour + the saboteur-free runs) and a behaviour x feature coefficient heatmap plus per-behaviour ablation,
+  to show which features each behaviour exposes. Existing data, no simulation.
+- Out of scope, stated as a limitation: the behaviour-specific intensity knobs (`park_steps`, `cooldown`,
+  `block_distance`).
+
 ## Before writing
 
 1. PR #12 (GIFs) and #13 (DQN control) are merged, so everything is on `main`.
-2. Close the four **To do** items above: V3 pooled coefficients, sabotage-window recall, near-collision proxy, Deon checklist.
-3. Build the notebook skeleton with these headings, then fill Results first (it fixes the numbers the Abstract quotes).
+2. Start the camouflage data runs (background), then do the ROC / TTD-vs-FPR curves and the per-behaviour models while they run.
+3. Close the four **To do** items above: V3 pooled coefficients, sabotage-window recall (falls out of 1a), near-collision proxy, Deon checklist.
+4. Build the notebook skeleton with these headings, then fill Results first (it fixes the numbers the Abstract quotes).
