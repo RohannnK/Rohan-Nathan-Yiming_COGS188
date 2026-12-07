@@ -2,7 +2,7 @@
 
 COGS 188 group project (UC San Diego) by Rohan Kaman, Nathan Bustos Medina and Yiming Sun.
 
-Four robots work in the [rware](https://github.com/uoe-agents/robotic-warehouse) warehouse simulator, and one of them is a covert saboteur. Honest robots plan with A* and replanning; a runtime monitor tries to flag the saboteur so the fleet can route around it. We also compare SARSA and Q-learning on a small gridworld and train a Double/Dueling DQN honest robot. See the proposal notebook for full details.
+Four robots work in the [rware](https://github.com/uoe-agents/robotic-warehouse) warehouse simulator, and one of them is a covert saboteur. Honest robots plan with A* and replanning; a runtime monitor tries to flag the saboteur so the fleet can route around it. We also compare SARSA and Q-learning on a small gridworld and train a Double/Dueling DQN honest robot. The final report is `FinalProject_Rohan-Nathan-Yiming.ipynb`; the proposal notebook has the original plan.
 
 ## Setup
 
@@ -55,3 +55,35 @@ python scripts/paired_analysis.py                                  # paired deli
 ```
 
 Models are saved to `data/models/` (gitignored). Results, both versions and open items: `docs/week7_results.md`.
+
+## Running Weeks 8 to 10
+
+```bash
+# Week 8: tabular SARSA vs Q-learning, DQN honest robot, small map
+python scripts/run_tabular.py --config configs/week8_tabular.yaml          # about 1 min
+python scripts/train_dqn.py --config configs/week8_dqn.yaml --seed 8100    # about 7 min per seed; then --report
+python scripts/run_baseline.py --config configs/week8_small_baseline.yaml  # about 80 s
+
+# Week 9: monitor selection, delivering gate (Version 3), layout transfer, full evaluation table
+python scripts/week9_monitor.py --config configs/week9_monitor.yaml        # ablation, local search, hold-one-behaviour-out (about 25 min)
+python scripts/train_monitor.py --selection episode --gate --suffix _v3    # Version 3
+python scripts/eval_monitor.py --config configs/week9_gate.yaml            # gate closed loop
+python scripts/run_tabular.py --config configs/week9_tabular.yaml          # alpha x epsilon grid (about 6 min)
+python scripts/run_baseline.py --config configs/week9_small_data.yaml      # small-map monitor data
+python scripts/week9_layout_transfer.py                                    # writes the pooled monitor logistic_v3_pooled.joblib
+python scripts/eval_monitor.py --config configs/week9_full_eval.yaml       # full evaluation table (about 16 min)
+python scripts/paired_analysis.py --config configs/week9_full_eval.yaml
+
+# Week 9 DQN (long runs; see docs/week9_dqn.md)
+caffeinate -i bash scripts/run_week9_long.sh
+python scripts/eval_week9_dqn.py --checkpoints results/week9_dqn_long_gamma_low --out results/week9_eval_gamma_low
+
+# Week 10: side-by-side GIFs, TA trade-off analyses, near-collisions
+python scripts/make_gif.py --config configs/week9_full_eval.yaml --conditions goal_blocker_blind goal_blocker_monitor goal_blocker_oracle --layout tiny_choke --side-by-side
+python scripts/run_baseline.py --config configs/week10_camo0.yaml          # and camo50, camo80
+python scripts/week10_monitor_tradeoffs.py
+python scripts/week10_blocked_moves.py
+```
+
+Results notes for each step are in `docs/` (`week8_*.md`, `week9_*.md`, `week10_monitor_tradeoffs.md`). The report
+notebook only reads `results/summary/*.csv` and `docs/media/`, so it runs in seconds without any simulation.
